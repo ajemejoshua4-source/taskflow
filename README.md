@@ -1,48 +1,53 @@
-# TaskFlow v3.0 — Glassmorphism productivity workspace
+# TaskFlow
 
-TaskFlow is a responsive React + Vite task manager. This update redesigns the public landing page and workspace dashboard to follow the supplied lavender/purple glassmorphism reference while keeping the existing pages and task interactions.
+TaskFlow is a student-friendly task manager built with React, Vite, and Supabase. Users can create an account, sign in, and manage their own tasks. The current design and pages are kept as they are.
 
-## Run locally
+## Run it on your computer
 
 1. Install Node.js LTS.
-2. Extract this folder and open it in Cursor or VS Code.
-3. Open a terminal in the `taskflow-starter` folder.
-4. Run `npm install`.
-5. Run `npm run dev`.
-6. Open the local URL printed by Vite (usually `http://localhost:5173`).
+2. Clone this project and open its folder in a terminal.
+3. Run `npm install`.
+4. Copy `.env.example` to `.env.local`.
+5. Add your Supabase project URL and publishable key to `.env.local`.
+6. Run `npx vite --host 127.0.0.1`, then open the local address printed by Vite.
 
-The development command also starts the small Express demo server on port 3001 for the demo login. The task list itself uses JSONPlaceholder.
+## Set up Supabase
 
-## Demo login
+1. Create a project at [supabase.com](https://supabase.com).
+2. In the Supabase SQL Editor, run the SQL in `supabase/schema.sql`. It creates the tasks table, gives signed-in users access, and enables Row Level Security (RLS) policies so each user can only read and change their own tasks.
+3. Find the project URL and publishable key under **Project Settings → API**.
+4. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local`.
+5. In **Authentication → URL Configuration**, set the local app URL for development and add the production and preview site URLs to the allowed redirect URLs.
 
-- Email: `mtrimz@taskflow.demo`
-- Password: `password123`
+The browser app only needs the public publishable key. Never put a Supabase `service_role` key in a `VITE_` variable or in this repository.
 
-## What's included
+## Accounts and tasks
 
-- Reference-inspired landing page: “Organize. Plan. Achieve.”, purple CTA buttons, glass checklist illustration, clock graphic, proof/stat cards and four feature cards.
-- Redesigned dashboard: dark navy sidebar, translucent lavender surfaces, four live task counters, purple weekly trend chart, interactive to-do list, recent activity and focus card.
-- Tasks: load (GET), add (POST), complete/update (PUT), stop/resume, edit and delete (DELETE).
-- Calendar: due-date month view.
-- Analytics: counts and completion rate calculated from current task state.
-- Team, settings, help, notification/inbox popovers, profile menu, global task search and logout confirmation.
-- Light and soft-dim themes, responsive layouts and reduced-motion support.
+Use **Create an account** on the sign-in page to register with a name, email, and password. The name is saved in the Supabase user profile. Depending on the Supabase email-confirmation setting, a new user may need to confirm their email before signing in.
 
-## API and data notes
+Signed-in users can add, view, edit, complete, pause, resume, and delete tasks. Each task is linked to its owner in the database. RLS checks that owner on every database operation; hiding another user's task in the interface is not the security boundary.
 
-The task list uses `https://jsonplaceholder.typicode.com/todos`. GET loads sample TODO records; POST, PUT and DELETE are simulated by JSONPlaceholder and are not permanently stored on its server. TaskFlow updates its React state so changes are visible during the current session. Refreshing the page reloads the original API sample data. Priority, due dates and stopped status are extra app-side fields because the JSONPlaceholder TODO resource does not provide them.
+If the task table is missing or the database returns an error, TaskFlow shows the error in the task page. Run the SQL setup above and check the Supabase project settings.
 
-The Express server in `server/` supports the local demo login and is started by `npm run dev`.
+## Environment variables
 
-## React concepts for the assignment
+| Name | Where to get it | Required |
+| --- | --- | --- |
+| `VITE_SUPABASE_URL` | Supabase project URL | Yes |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable (public/anon) key | Yes |
 
-- `useEffect`: loads the initial task data after the app mounts.
-- `useState`: stores tasks, loading/error states, notifications, filters, theme and interface state.
-- `fetch`: sends GET, POST, PUT and DELETE HTTP requests.
-- `response.json()`: parses JSON response data.
-- `map` and `filter`: update and display task data.
-- React Router: changes pages without a full browser reload.
+For Vercel, add both variables in **Project Settings → Environment Variables** for Production, Preview, and Development as needed. Redeploy after changing variables because Vite reads them when it builds the site. Vercel uses the Vite build output in `dist`; `vercel.json` sends app routes to `index.html` so direct links such as `/login` keep working.
 
-## Defence explanation
+## Project pages
 
-“When the application loads, useEffect runs a GET request to JSONPlaceholder. The response is converted from JSON and stored in React state using setTasks. When a user creates a task, the app sends a POST request. When the user deletes a task, it sends a DELETE request. JSONPlaceholder simulates these write operations, so React state is updated to show the change in the interface. The analytics page calculates totals from that same task state.”
+- **Dashboard:** task totals and recent work.
+- **Tasks:** search, filter, create, edit, update status, and delete tasks.
+- **Calendar:** view tasks by due date and add tasks for a chosen date.
+- **Analytics:** see totals based on your task list.
+- **Settings and Help:** change local display preferences and read help.
+
+## Useful commands
+
+- `npx vite --host 127.0.0.1` starts the local Vite development server.
+- `npm run build` makes a production build in `dist`.
+- `npm run preview` serves the production build locally.
