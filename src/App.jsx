@@ -55,7 +55,9 @@ function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [team] = useState(initialTeam);
-  const [activeUser, setActiveUser] = useState(() => localStorage.getItem('taskflow-user') || 'Mtrimz');
+  const [activeUser, setActiveUser] = useState('User');
+  const [activeEmail, setActiveEmail] = useState('');
+  const [authError, setAuthError] = useState('');
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -63,16 +65,21 @@ function App() {
     let mounted = true;
 
     async function checkSession() {
-      const { data, error } = await supabase.auth.getSession();
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
 
-      if (mounted) {
-        if (!error && data.session) {
-          setSession(data.session.user);
-        } else {
-          setSession(null);
+        if (mounted) {
+          const user = data.session?.user ?? null;
+          setSession(user);
+          setActiveUser(user?.user_metadata?.name || user?.email?.split('@')[0] || 'User');
+          setActiveEmail(user?.email || '');
+          setAuthError('');
         }
-
-        setAuthLoading(false);
+      } catch (error) {
+        if (mounted) setAuthError(error.message || 'Could not check your sign-in session.');
+      } finally {
+        if (mounted) setAuthLoading(false);
       }
     }
 
@@ -82,7 +89,10 @@ function App() {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((_event, authSession) => {
       if (mounted) {
-        setSession(authSession?.user ?? null);
+        const user = authSession?.user ?? null;
+        setSession(user);
+        setActiveUser(user?.user_metadata?.name || user?.email?.split('@')[0] || 'User');
+        setActiveEmail(user?.email || '');
         setAuthLoading(false);
       }
     });
@@ -138,7 +148,6 @@ function App() {
 
   useEffect(() => { localStorage.setItem('taskflow-theme', theme); }, [theme]);
   useEffect(() => { localStorage.setItem('taskflow-font', fontScale); }, [fontScale]);
-  useEffect(() => { localStorage.setItem('taskflow-user', activeUser); }, [activeUser]);
   useEffect(() => { setSidebarOpen(false); setProfileOpen(false); setNotificationOpen(false); setEmailOpen(false); }, [location.pathname]);
 
   function notify(message) {
@@ -255,12 +264,19 @@ function App() {
 
     setSession(user);
     setActiveUser(name);
+    setActiveEmail(user.email || '');
+    setAuthError('');
     navigate('/dashboard');
   }
 
-  function logoutUser() {
-    localStorage.removeItem('taskflow-session');
+  async function logoutUser() {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      notify(error.message || 'Could not sign out.');
+      return;
+    }
     setSession(null);
+    setActiveEmail('');
     setModal(null);
     navigate('/login');
   }
@@ -273,13 +289,13 @@ function App() {
     <div className={`app-root theme-${theme} font-${fontScale}`}>
       <Routes>
         <Route path="/" element={<HomePage onEnter={() => navigate(session ? '/dashboard' : '/login')} theme={theme} setTheme={setTheme} />} />
-        <Route path="/login" element={session ? <Navigate to="/dashboard" replace /> : <LoginPage onLogin={loginUser} />} />
-        <Route path="/dashboard" element={protectedPage(<WorkspaceShell {...shellProps()}><DashboardPage {...pageProps()} /></WorkspaceShell>)} />
+        <Route path="/login" element={session ? <Navigate to="/dashboard" replace /> : <LoginPage onLogin={loginUser} authError={authError} />} />
+        <Route path="/dashboard" element={protectedPage(<WorkspaceShell {...shellProps()}><DashboardPage {...pageProps()} activeUser={activeUser} /></WorkspaceShell>)} />
         <Route path="/tasks" element={protectedPage(<WorkspaceShell {...shellProps()}><TasksPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/calendar" element={protectedPage(<WorkspaceShell {...shellProps()}><CompactCalendarPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/analytics" element={protectedPage(<WorkspaceShell {...shellProps()}><AnalyticsPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/team" element={protectedPage(<WorkspaceShell {...shellProps()}><TeamPage team={team} activeUser={activeUser} setActiveUser={setActiveUser} navigate={navigate} notify={notify} /></WorkspaceShell>)} />
-        <Route path="/settings" element={protectedPage(<WorkspaceShell {...shellProps()}><SettingsPage theme={theme} setTheme={setTheme} fontScale={fontScale} setFontScale={setFontScale} notify={notify} activeUser={activeUser} /></WorkspaceShell>)} />
+        <Route path="/settings" element={protectedPage(<WorkspaceShell {...shellProps()}><SettingsPage theme={theme} setTheme={setTheme} fontScale={fontScale} setFontScale={setFontScale} notify={notify} activeUser={activeUser} activeEmail={activeEmail} /></WorkspaceShell>)} />
         <Route path="/help" element={protectedPage(<WorkspaceShell {...shellProps()}><HelpPage /></WorkspaceShell>)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -290,7 +306,7 @@ function App() {
     </div>
   );
 
-  function shellProps() { return { location, navigate, tasks, loading, stats, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, logout, apiError, activeUser, setActiveUser }; }
+  function shellProps() { return { location, navigate, tasks, loading, stats, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, logout, apiError, activeUser, activeEmail, setActiveUser }; }
   function pageProps() { return { tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, updateTask, stopTask, busyId, setModal, notify, navigate }; }
 }
 
@@ -331,16 +347,55 @@ function HomePage({ onEnter, theme, setTheme }) {
   </div>;
 }
 
-function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, setSearchOpen, logout, activeUser, setActiveUser }) {
+function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, setSearchOpen, logout, activeUser, activeEmail }) {
   const current = navItems.find(item => item.path === location.pathname);
   const pageTitle = current?.label || (location.pathname === '/settings' ? 'Settings' : 'Help centre');
-  const activeInitials = activeUser === 'Pheel' ? 'PH' : 'MT';
-  return <div className="workspace-layout"><aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}><a className="brand side-brand" href="/dashboard"><span className="brand-symbol">T</span><span>taskflow<span className="brand-period">.</span></span></a><div className="workspace-switch"><div className="workspace-logo">TF</div><div><strong>TaskFlow project</strong><small>Student workspace</small></div><ChevronDown size={15}/></div><div className="nav-caption">WORKSPACE</div><nav className="side-nav">{navItems.map(item => <button key={item.path} className={`nav-link ${location.pathname === item.path ? 'active' : ''}`} onClick={() => navigate(item.path)}><item.icon size={17}/><span>{item.label}</span>{item.label === 'Tasks' && <em>12</em>}</button>)}</nav><div className="nav-caption tools-caption">PREFERENCES</div><nav className="side-nav"><button className={`nav-link ${location.pathname === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings')}><Settings size={17}/><span>Settings</span></button><button className={`nav-link ${location.pathname === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}><CircleHelp size={17}/><span>Help centre</span></button></nav><div className="sidebar-spacer"/><div className="sidebar-tip"><div className="tip-spark"><Sparkles size={16}/></div><strong>One task at a time.</strong><p>Keep the next step clear and finish it before moving on.</p><div className="tip-decoration">✳</div></div><button className="nav-link logout-link" onClick={logout}><LogOut size={17}/><span>Log out</span></button><div className="side-profile"><div className="user-avatar">{activeInitials}</div><div><strong>{activeUser}</strong><small>{activeUser === 'Pheel' ? 'Designer' : 'Workspace owner'}</small></div><MoreHorizontal size={18}/></div></aside>
-    <div className="workspace-main"><header className="topbar"><button className="mobile-menu icon-button" onClick={() => setSidebarOpen(!sidebarOpen)}><Menu size={19}/></button><div className="top-breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{pageTitle}</strong></div><div className="top-actions"><button className="top-search" onClick={() => setSearchOpen(true)}><Search size={15}/><span>Search anything...</span><kbd>⌘ K</kbd></button><button className="icon-button theme-quick" title="Toggle appearance" onClick={() => setTheme(theme === 'light' ? 'dim' : 'light')}>{theme === 'light' ? <Moon size={18}/> : <Sun size={18}/>}</button><div className="popover-wrap"><button className={`icon-button notification-button ${emailOpen ? 'is-open' : ''}`} title="Inbox" onClick={() => {setEmailOpen(!emailOpen);setNotificationOpen(false);setProfileOpen(false);}}><Mail size={18}/>{emailOpen && <i className="notification-dot"/>}</button>{emailOpen && <div className="popover email-popover"><div className="popover-heading"><strong>Inbox</strong><span className="inbox-count">2 messages</span></div><div className="notification-item unread"><span className="notification-icon"><Mail size={15}/></span><div><strong>Welcome to TaskFlow</strong><p>Your workspace is ready. Explore your dashboard and create your first task.</p><small>Today · TaskFlow team</small></div></div><div className="notification-item"><span className="notification-icon"><Sparkles size={15}/></span><div><strong>Your productivity note</strong><p>Remember: progress matters more than perfection.</p><small>Today · TaskFlow team</small></div></div></div>}</div><div className="popover-wrap"><button className={`icon-button notification-button ${notificationOpen ? 'is-open' : ''}`} title="Notifications" onClick={() => {setNotificationOpen(!notificationOpen);setEmailOpen(false);setProfileOpen(false);}}><Bell size={18}/>{unreadCount > 0 && <i className="notification-dot"/>}</button>{notificationOpen && <div className="popover notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setNotifications(list => list.map(n => ({...n, unread:false})))}>Mark all read</button></div>{notifications.slice(0,5).map(n => <div className={`notification-item ${n.unread ? 'unread' : ''}`} key={n.id}><span className="notification-icon"><Bell size={15}/></span><div><strong>{n.title}</strong><p>{n.body}</p><small>{n.time}</small></div></div>)}{notifications.length === 0 && <p className="muted pad">You're all caught up.</p>}</div>}</div><div className="popover-wrap"><button className="profile-trigger" onClick={() => {setProfileOpen(!profileOpen);setNotificationOpen(false);setEmailOpen(false);}}><span className="user-avatar small-avatar">{activeInitials}</span><span className="profile-name">{activeUser}</span><ChevronDown size={14}/></button>{profileOpen && <div className="popover profile-popover"><div className="profile-pop-head"><span className="user-avatar">{activeInitials}</span><div><strong>{activeUser}</strong><small>{activeUser === "Pheel" ? "pheel@taskflow.demo" : "mtrimz@taskflow.demo"}</small></div></div><button onClick={() => navigate('/settings')}><UserRound size={15}/> Profile & settings</button><button onClick={logout}><LogOut size={15}/> Log out</button></div>}</div></div></header><div className="page-container">{children}</div></div>{sidebarOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}/> }</div>;
+  const activeInitials = activeUser.slice(0, 2).toUpperCase();
+  return <div className="workspace-layout">
+    <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
+      <a className="brand side-brand" href="/dashboard"><span className="brand-symbol">T</span><span>taskflow<span className="brand-period">.</span></span></a>
+      <div className="workspace-switch"><div className="workspace-logo">TF</div><div><strong>TaskFlow project</strong><small>Student workspace</small></div><ChevronDown size={15}/></div>
+      <div className="nav-caption">WORKSPACE</div>
+      <nav className="side-nav">{navItems.map(item => <button key={item.path} className={`nav-link ${location.pathname === item.path ? 'active' : ''}`} onClick={() => navigate(item.path)}><item.icon size={17}/><span>{item.label}</span>{item.label === 'Tasks' && <em>12</em>}</button>)}</nav>
+      <div className="nav-caption tools-caption">PREFERENCES</div>
+      <nav className="side-nav">
+        <button className={`nav-link ${location.pathname === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings')}><Settings size={17}/><span>Settings</span></button>
+        <button className={`nav-link ${location.pathname === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}><CircleHelp size={17}/><span>Help centre</span></button>
+      </nav>
+      <div className="sidebar-spacer"/>
+      <div className="sidebar-tip"><div className="tip-spark"><Sparkles size={16}/></div><strong>One task at a time.</strong><p>Keep the next step clear and finish it before moving on.</p><div className="tip-decoration">✳</div></div>
+      <button className="nav-link logout-link" onClick={logout}><LogOut size={17}/><span>Log out</span></button>
+      <div className="side-profile"><div className="user-avatar">{activeInitials}</div><div><strong>{activeUser}</strong><small>TaskFlow account</small></div><MoreHorizontal size={18}/></div>
+    </aside>
+    <div className="workspace-main">
+      <header className="topbar">
+        <button className="mobile-menu icon-button" onClick={() => setSidebarOpen(!sidebarOpen)}><Menu size={19}/></button>
+        <div className="top-breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{pageTitle}</strong></div>
+        <div className="top-actions">
+          <button className="top-search" onClick={() => setSearchOpen(true)}><Search size={15}/><span>Search anything...</span><kbd>⌘ K</kbd></button>
+          <button className="icon-button theme-quick" title="Toggle appearance" onClick={() => setTheme(theme === 'light' ? 'dim' : 'light')}>{theme === 'light' ? <Moon size={18}/> : <Sun size={18}/>}</button>
+          <div className="popover-wrap">
+            <button className={`icon-button notification-button ${emailOpen ? 'is-open' : ''}`} title="Inbox" onClick={() => {setEmailOpen(!emailOpen);setNotificationOpen(false);setProfileOpen(false);}}><Mail size={18}/>{emailOpen && <i className="notification-dot"/>}</button>
+            {emailOpen && <div className="popover email-popover"><div className="popover-heading"><strong>Inbox</strong><span className="inbox-count">2 messages</span></div><div className="notification-item unread"><span className="notification-icon"><Mail size={15}/></span><div><strong>Welcome to TaskFlow</strong><p>Your workspace is ready. Explore your dashboard and create your first task.</p><small>Today · TaskFlow team</small></div></div><div className="notification-item"><span className="notification-icon"><Sparkles size={15}/></span><div><strong>Your productivity note</strong><p>Remember: progress matters more than perfection.</p><small>Today · TaskFlow team</small></div></div></div>}
+          </div>
+          <div className="popover-wrap">
+            <button className={`icon-button notification-button ${notificationOpen ? 'is-open' : ''}`} title="Notifications" onClick={() => {setNotificationOpen(!notificationOpen);setEmailOpen(false);setProfileOpen(false);}}><Bell size={18}/>{unreadCount > 0 && <i className="notification-dot"/>}</button>
+            {notificationOpen && <div className="popover notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setNotifications(list => list.map(n => ({...n, unread:false})))}>Mark all read</button></div>{notifications.slice(0,5).map(n => <div className={`notification-item ${n.unread ? 'unread' : ''}`} key={n.id}><span className="notification-icon"><Bell size={15}/></span><div><strong>{n.title}</strong><p>{n.body}</p><small>{n.time}</small></div></div>)}{notifications.length === 0 && <p className="muted pad">You're all caught up.</p>}</div>}
+          </div>
+          <div className="popover-wrap">
+            <button className="profile-trigger" onClick={() => {setProfileOpen(!profileOpen);setNotificationOpen(false);setEmailOpen(false);}}><span className="user-avatar small-avatar">{activeInitials}</span><span className="profile-name">{activeUser}</span><ChevronDown size={14}/></button>
+            {profileOpen && <div className="popover profile-popover"><div className="profile-pop-head"><span className="user-avatar">{activeInitials}</span><div><strong>{activeUser}</strong><small>{activeEmail}</small></div></div><button onClick={() => navigate('/settings')}><UserRound size={15}/> Profile &amp; settings</button><button onClick={logout}><LogOut size={15}/> Log out</button></div>}
+          </div>
+        </div>
+      </header>
+      <div className="page-container">{children}</div>
+    </div>
+    {sidebarOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}/>}
+  </div>;
 }
 
 function PageHeading({ eyebrow, title, accent, description, action }) { return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title} <span>{accent}</span></h1><p className="page-description">{description}</p></div>{action}</div>; }
-function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, stopTask, busyId, setModal, notify, navigate }) {
+function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, stopTask, busyId, setModal, notify, navigate, activeUser }) {
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [now, setNow] = useState(() => new Date());
@@ -359,7 +414,7 @@ function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, t
     { icon: Trash2, tone: 'red', text: 'Task activity is tracked in this workspace', time: 'Today' },
   ];
   return <div className="reference-dashboard">
-    <div className="reference-welcome"><div><h1>Welcome back, {localStorage.getItem('taskflow-user') || 'Mtrimz'}! <span>👋</span></h1><p>Let’s get things done today.</p></div><div className="dashboard-date" title={now.toLocaleString()}><CalendarDays size={14}/><span><b>{today}</b><strong>{currentTime}</strong></span></div></div>
+    <div className="reference-welcome"><div><h1>Welcome back, {activeUser}! <span>👋</span></h1><p>Let’s get things done today.</p></div><div className="dashboard-date" title={now.toLocaleString()}><CalendarDays size={14}/><span><b>{today}</b><strong>{currentTime}</strong></span></div></div>
     <div className="stats-grid reference-stats">
       <StatCard label="Total Tasks" value={loading?'—':stats.total} note="Across your workspace" icon={CheckCheck} tone="purple"/>
       <StatCard label="Completed" value={loading?'—':stats.completed} note="Great progress" icon={Check} tone="green"/>
@@ -411,7 +466,7 @@ function TeamPage({team, activeUser, setActiveUser, navigate, notify}) {
   </>;
 }
 
-function SettingsPage({theme,setTheme,fontScale,setFontScale,notify,activeUser}) {
+function SettingsPage({theme,setTheme,fontScale,setFontScale,notify,activeUser,activeEmail}) {
   return <>
     <PageHeading eyebrow="WORKSPACE SETTINGS" title="Preferences" accent="" description="Change the appearance and review the active project profile."/>
     <div className="settings-layout">
@@ -422,7 +477,7 @@ function SettingsPage({theme,setTheme,fontScale,setFontScale,notify,activeUser})
       </section>
       <section className="surface-card settings-section">
         <div className="settings-title"><span className="round-icon blue"><UserRound size={17}/></span><div><h2>Active profile</h2><p>Profile selected for this device.</p></div></div>
-        <div className="profile-settings"><div className="user-avatar big-avatar">{activeUser === 'Pheel' ? 'PH' : 'MT'}</div><div><strong>{activeUser}</strong><small>{activeUser === 'Pheel' ? 'pheel@taskflow.demo' : 'mtrimz@taskflow.demo'}</small></div><span className="demo-label">Project profile</span></div>
+        <div className="profile-settings"><div className="user-avatar big-avatar">{activeUser.slice(0,2).toUpperCase()}</div><div><strong>{activeUser}</strong><small>{activeEmail}</small></div><span className="demo-label">Project profile</span></div>
       </section>
       <button className="button button-purple save-settings" onClick={()=>notify('Preferences saved on this device.')}><Check size={16}/> Save preferences</button>
     </div>
@@ -431,11 +486,11 @@ function SettingsPage({theme,setTheme,fontScale,setFontScale,notify,activeUser})
 
 function HelpPage() {
   const faqs=[
-    ['How are tasks loaded?','TaskFlow loads tasks from the local TaskFlow REST API when the app starts.'],
-    ['Are new tasks saved permanently?','Yes. Create, edit, status, and delete operations are saved in server/tasks.json.'],
+    ['How are tasks loaded?','TaskFlow loads your tasks from Supabase after you sign in.'],
+    ['Are new tasks saved permanently?','Yes. Task changes are saved in your Supabase project.'],
     ['Why do analytics change?','The analytics use the current task list. Completing, stopping, adding or deleting tasks changes the counts.'],
-    ['What does stopped mean?','Stopped is a project status stored by the local API alongside completed and priority fields.'],
-    ['How do I switch profiles?','Open Team, then choose “Use this profile” on Mtrimz or Pheel.']
+    ['What does stopped mean?','Stopped pauses a task without marking it as complete.'],
+    ['How do I protect my tasks?','Run supabase/schema.sql in the Supabase SQL Editor to enable owner-only access with Row Level Security.']
   ];
   const [open,setOpen]=useState(0);
   return <>
@@ -454,27 +509,49 @@ function Modal({modal,close,onAdd,onUpdate,onDelete,onLogout}) {
   return <div className="overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><form className="dialog" onSubmit={submit}><button type="button" className="dialog-close" onClick={close}><X size={17}/></button><div className="dialog-icon"><Plus size={20}/></div><p className="eyebrow">TASK DETAILS</p><h2>{modal.type==='edit'?'Edit task':'Add task'}</h2><p className="dialog-subtitle">Enter the task name and choose a priority and due date.</p><label className="form-label">Task name<input autoFocus value={title} onChange={e=>setTitle(e.target.value)} placeholder="Example: Review project wireframes" maxLength={120}/></label><div className="form-two"><label className="form-label">Priority<select value={priority} onChange={e=>setPriority(e.target.value)}><option>Low</option><option>Medium</option><option>High</option></select></label><label className="form-label">Due date<input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></label></div><div className="dialog-actions"><button type="button" className="button button-quiet" onClick={close}>Cancel</button><button className="button button-purple" disabled={!title.trim()||saving}>{saving?'Saving…':modal.type==='edit'?'Save changes':'Add task'} <ArrowRight size={15}/></button></div></form></div>;
 }
 
-function LoginPage({ onLogin }) {
-  const [email, setEmail] = useState('mtrimz@taskflow.demo');
-  const [password, setPassword] = useState('password123');
-  const [error, setError] = useState('');
+function LoginPage({ onLogin, authError }) {
+  const [mode, setMode] = useState('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(authError);
+  const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (authError) setError(authError);
+  }, [authError]);
 
   async function submit(event) {
     event.preventDefault();
+    if (mode === 'signup' && !name.trim()) {
+      setError('Enter your name.');
+      return;
+    }
     setSaving(true);
     setError('');
+    setSuccess('');
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password
-      });
-
-      if (error) throw error;
-
-      onLogin(data.user);
-    } catch (loginError) {
-      setError(loginError.message);
+      if (mode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { name: name.trim() } }
+        });
+        if (error) throw error;
+        if (data.session && data.user) {
+          onLogin(data.user);
+        } else {
+          setMode('login');
+          setSuccess('Your account was created. Check your email to confirm it, then sign in.');
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        onLogin(data.user);
+      }
+    } catch (authError) {
+      setError(authError.message || 'Authentication failed. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -485,14 +562,16 @@ function LoginPage({ onLogin }) {
     <section className="login-card-wrap">
       <form className="login-card" onSubmit={submit}>
         <div className="login-icon"><UserRound size={22}/></div>
-        <p className="eyebrow">WELCOME BACK</p>
-        <h1>Sign in to <span>TaskFlow</span></h1>
-        <p className="login-copy">Use your project account to open your workspace.</p>
+        <p className="eyebrow">{mode === 'signup' ? 'GET STARTED' : 'WELCOME BACK'}</p>
+        <h1>{mode === 'signup' ? 'Create your' : 'Sign in to'} <span>TaskFlow</span></h1>
+        <p className="login-copy">{mode === 'signup' ? 'Create an account to start managing your own tasks.' : 'Use your account to open your workspace.'}</p>
         {error && <div className="login-error">{error}</div>}
-        <label className="form-label">Email address<input type="email" value={email} onChange={event => setEmail(event.target.value)} required /></label>
-        <label className="form-label">Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} required /></label>
-        <button className="button button-purple login-submit" disabled={saving}>{saving ? 'Signing in…' : 'Sign in'} <ArrowRight size={15}/></button>
-        <div className="demo-login"><strong>Demo account</strong><span>mtrimz@taskflow.demo</span><span>Password: password123</span></div>
+        {success && <div className="demo-login" role="status">{success}</div>}
+        {mode === 'signup' && <label className="form-label">Your name<input type="text" value={name} onChange={event => setName(event.target.value)} autoComplete="name" maxLength={80} required /></label>}
+        <label className="form-label">Email address<input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required /></label>
+        <label className="form-label">Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} minLength={6} required /></label>
+        <button className="button button-purple login-submit" disabled={saving}>{saving ? (mode === 'signup' ? 'Creating account…' : 'Signing in…') : (mode === 'signup' ? 'Create account' : 'Sign in')} <ArrowRight size={15}/></button>
+        <p className="login-copy">{mode === 'signup' ? 'Already have an account?' : 'New to TaskFlow?'} <button className="button button-quiet" type="button" onClick={() => {setMode(mode === 'signup' ? 'login' : 'signup');setError('');setSuccess('');}}>{mode === 'signup' ? 'Sign in' : 'Create an account'}</button></p>
       </form>
     </section>
   </main>;
