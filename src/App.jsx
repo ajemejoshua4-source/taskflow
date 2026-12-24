@@ -10,7 +10,7 @@ import {
   Inbox, UserRound, ExternalLink
 } from 'lucide-react';
 
-import TaskTools, { projectTitles } from './TaskTools.jsx';
+import TaskTools from './TaskTools.jsx';
 
 const mapTask = (row) => ({
   id: row.id,
@@ -21,7 +21,6 @@ const mapTask = (row) => ({
   dueDate: row.due_date
 });
 
-const API_URL = 'https://jsonplaceholder.typicode.com/todos';
 const navItems = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
   { label: 'Tasks', path: '/tasks', icon: ClipboardList },
@@ -175,8 +174,11 @@ function App() {
   async function deleteTask(task) {
     setBusyId(task.id);
     try {
-      const response = await fetch(`${API_URL}/${task.id}`, { method: 'DELETE' });
-      if (!response.ok) throw new Error('Could not delete this task.');
+      const { error } = await supabase
+        .from('tasks')
+        .delete()
+        .eq('id', task.id);
+      if (error) throw error;
       setTasks(current => current.filter(item => item.id !== task.id));
       addNotification('Task deleted', `“${task.title}” was removed from this view.`);
       notify('Task removed from this view.');
@@ -186,12 +188,15 @@ function App() {
   async function toggleComplete(task) {
     const updated = { ...task, completed: !task.completed, stopped: false };
     try {
-      const response = await fetch(`${API_URL}/${task.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(updated)
-      });
-      if (!response.ok) throw new Error('Could not update this task.');
-      await response.json();
-      setTasks(current => current.map(item => item.id === task.id ? updated : item));
+      const { data, error } = await supabase
+        .from('tasks')
+        .update({ completed: updated.completed, stopped: false })
+        .eq('id', task.id)
+        .select()
+        .single();
+      if (error) throw error;
+      const mappedTask = mapTask(data);
+      setTasks(current => current.map(item => item.id === task.id ? mappedTask : item));
       notify(task.completed ? 'Task moved back to running.' : 'Task marked as completed.');
     } catch (error) { notify(error.message || 'Update failed.'); }
   }
@@ -220,12 +225,15 @@ function App() {
   async function stopTask(task) {
     const updated = { ...task, stopped: !task.stopped, completed: false };
     try {
-      const response = await fetch(`${API_URL}/${task.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(updated)
-      });
-      if (!response.ok) throw new Error('Could not update this task.');
-      await response.json();
-      setTasks(current => current.map(item => item.id === task.id ? updated : item));
+      const { data, error } = await supabase
+        .from('tasks')
+        .update({ stopped: updated.stopped, completed: false })
+        .eq('id', task.id)
+        .select()
+        .single();
+      if (error) throw error;
+      const mappedTask = mapTask(data);
+      setTasks(current => current.map(item => item.id === task.id ? mappedTask : item));
       notify(task.stopped ? 'Task resumed.' : 'Task moved to stopped.');
     } catch (error) { notify(error.message || 'Update failed.'); }
   }
