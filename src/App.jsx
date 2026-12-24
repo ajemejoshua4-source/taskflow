@@ -28,6 +28,19 @@ const navItems = [
   { label: 'Analytics', path: '/analytics', icon: ChartNoAxesCombined },
   { label: 'Team', path: '/team', icon: Users },
 ];
+const presentationMode = import.meta.env.VITE_PRESENTATION_MODE === 'true';
+const presentationUser = { id: 'presentation-user', email: 'presentation@taskflow.demo' };
+const jsonPlaceholderTodos = 'https://jsonplaceholder.typicode.com/todos';
+
+const mapPresentationTask = (row) => ({
+  id: row.id,
+  title: row.title,
+  completed: Boolean(row.completed),
+  stopped: Boolean(row.stopped),
+  priority: row.priority || 'Medium',
+  dueDate: row.dueDate || new Date().toISOString().slice(0, 10)
+});
+
 const initialTeam = [
   { name: 'Mtrimz', role: 'Workspace owner', initials: 'MT', color: 'purple', email: 'mtrimz@taskflow.demo' },
   { name: 'Pheel', role: 'Designer', initials: 'PH', color: 'peach', email: 'pheel@taskflow.demo' },
@@ -52,7 +65,7 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState(null);
-  const [session, setSession] = useState(null);
+  const [session, setSession] = useState(presentationMode ? presentationUser : null);
   const [authLoading, setAuthLoading] = useState(true);
   const [team] = useState(initialTeam);
   const [activeUser, setActiveUser] = useState(() => localStorage.getItem('taskflow-user') || 'Mtrimz');
@@ -60,6 +73,16 @@ function App() {
   const navigate = useNavigate();
 
   useEffect(() => {
+    if (presentationMode) {
+      setSession(presentationUser);
+      setAuthLoading(false);
+      return;
+    }
+    if (!supabase) {
+      setSession(null);
+      setAuthLoading(false);
+      return;
+    }
     let mounted = true;
 
     async function checkSession() {
@@ -98,6 +121,25 @@ function App() {
 
     async function loadTasks() {
       if (authLoading) return;
+
+      if (presentationMode) {
+        try {
+          setLoading(true);
+          setApiError('');
+          const response = await fetch(`${jsonPlaceholderTodos}?_limit=20`);
+          if (!response.ok) throw new Error(`Could not load presentation tasks (${response.status}).`);
+          const data = await response.json();
+          if (active) setTasks((data || []).map(mapPresentationTask));
+        } catch (error) {
+          if (active) {
+            setTasks([]);
+            setApiError(error.message || 'Could not load presentation tasks.');
+          }
+        } finally {
+          if (active) setLoading(false);
+        }
+        return;
+      }
 
       if (!session) {
         setTasks([]);
@@ -150,6 +192,20 @@ function App() {
     setNotifications(current => [{ id: Date.now(), title, body, time: 'Just now', unread: true }, ...current]);
   }
   async function addTask(title, priority = 'Medium', dueDate = new Date().toISOString().slice(0, 10)) {
+    if (presentationMode) {
+      const response = await fetch(jsonPlaceholderTodos, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, completed: false, userId: 1, priority, dueDate })
+      });
+      if (!response.ok) throw new Error(`Could not create presentation task (${response.status}).`);
+      const data = await response.json();
+      const created = mapPresentationTask({ ...data, id: data.id || Date.now(), priority, dueDate, stopped: false });
+      setTasks(current => [created, ...current]);
+      addNotification('Task created', `“${title}” was added to your workspace.`);
+      notify('Your task was added.');
+      return;
+    }
     if (!session) throw new Error('Please sign in before adding a task.');
 
     const { data, error } = await supabase
@@ -174,6 +230,14 @@ function App() {
   async function deleteTask(task) {
     setBusyId(task.id);
     try {
+      if (presentationMode) {
+        const response = await fetch(`${jsonPlaceholderTodos}/${task.id}`, { method: 'DELETE' });
+        if (!response.ok) throw new Error(`Could not delete presentation task (${response.status}).`);
+        setTasks(current => current.filter(item => item.id !== task.id));
+        addNotification('Task deleted', `“${task.title}” was removed from this view.`);
+        notify('Task removed from this view.');
+        return;
+      }
       const { error } = await supabase
         .from('tasks')
         .delete()
@@ -188,6 +252,17 @@ function App() {
   async function toggleComplete(task) {
     const updated = { ...task, completed: !task.completed, stopped: false };
     try {
+      if (presentationMode) {
+        const response = await fetch(`${jsonPlaceholderTodos}/${task.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ completed: updated.completed })
+        });
+        if (!response.ok) throw new Error(`Could not update presentation task (${response.status}).`);
+        setTasks(current => current.map(item => item.id === task.id ? updated : item));
+        notify(task.completed ? 'Task moved back to running.' : 'Task marked as completed.');
+        return;
+      }
       const { data, error } = await supabase
         .from('tasks')
         .update({ completed: updated.completed, stopped: false })
@@ -202,6 +277,25 @@ function App() {
   }
   async function updateTask(updated) {
     try {
+      if (presentationMode) {
+        const response = await fetch(`${jsonPlaceholderTodos}/${updated.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: updated.id,
+            title: updated.title,
+            completed: Boolean(updated.completed),
+            userId: 1,
+            priority: updated.priority,
+            dueDate: updated.dueDate,
+            stopped: Boolean(updated.stopped)
+          })
+        });
+        if (!response.ok) throw new Error(`Could not update presentation task (${response.status}).`);
+        setTasks(current => current.map(task => task.id === updated.id ? mapPresentationTask(updated) : task));
+        setModal(null); notify('Task details updated.');
+        return;
+      }
       const { data, error } = await supabase
         .from('tasks')
         .update({
@@ -225,6 +319,17 @@ function App() {
   async function stopTask(task) {
     const updated = { ...task, stopped: !task.stopped, completed: false };
     try {
+      if (presentationMode) {
+        const response = await fetch(`${jsonPlaceholderTodos}/${task.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stopped: updated.stopped, completed: false })
+        });
+        if (!response.ok) throw new Error(`Could not update presentation task (${response.status}).`);
+        setTasks(current => current.map(item => item.id === task.id ? updated : item));
+        notify(task.stopped ? 'Task resumed.' : 'Task moved to stopped.');
+        return;
+      }
       const { data, error } = await supabase
         .from('tasks')
         .update({ stopped: updated.stopped, completed: false })
@@ -266,14 +371,14 @@ function App() {
   }
 
   function protectedPage(page) {
-    return session ? page : <Navigate to="/login" replace />;
+    return presentationMode || session ? page : <Navigate to="/login" replace />;
   }
 
   return (
     <div className={`app-root theme-${theme} font-${fontScale}`}>
       <Routes>
-        <Route path="/" element={<HomePage onEnter={() => navigate(session ? '/dashboard' : '/login')} theme={theme} setTheme={setTheme} />} />
-        <Route path="/login" element={session ? <Navigate to="/dashboard" replace /> : <LoginPage onLogin={loginUser} />} />
+        <Route path="/" element={<HomePage onEnter={() => navigate(presentationMode || session ? '/dashboard' : '/login')} theme={theme} setTheme={setTheme} />} />
+        <Route path="/login" element={presentationMode || session ? <Navigate to="/dashboard" replace /> : <LoginPage onLogin={loginUser} />} />
         <Route path="/dashboard" element={protectedPage(<WorkspaceShell {...shellProps()}><DashboardPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/tasks" element={protectedPage(<WorkspaceShell {...shellProps()}><TasksPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/calendar" element={protectedPage(<WorkspaceShell {...shellProps()}><CompactCalendarPage {...pageProps()} /></WorkspaceShell>)} />
@@ -290,7 +395,7 @@ function App() {
     </div>
   );
 
-  function shellProps() { return { location, navigate, tasks, loading, stats, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, logout, apiError, activeUser, setActiveUser }; }
+  function shellProps() { return { location, navigate, tasks, loading, stats, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, logout, apiError, activeUser, setActiveUser, presentationMode }; }
   function pageProps() { return { tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, updateTask, stopTask, busyId, setModal, notify, navigate }; }
 }
 
@@ -331,11 +436,11 @@ function HomePage({ onEnter, theme, setTheme }) {
   </div>;
 }
 
-function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, setSearchOpen, logout, activeUser, setActiveUser }) {
+function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, setSearchOpen, logout, activeUser, setActiveUser, presentationMode }) {
   const current = navItems.find(item => item.path === location.pathname);
   const pageTitle = current?.label || (location.pathname === '/settings' ? 'Settings' : 'Help centre');
   const activeInitials = activeUser === 'Pheel' ? 'PH' : 'MT';
-  return <div className="workspace-layout"><aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}><a className="brand side-brand" href="/dashboard"><span className="brand-symbol">T</span><span>taskflow<span className="brand-period">.</span></span></a><div className="workspace-switch"><div className="workspace-logo">TF</div><div><strong>TaskFlow project</strong><small>Student workspace</small></div><ChevronDown size={15}/></div><div className="nav-caption">WORKSPACE</div><nav className="side-nav">{navItems.map(item => <button key={item.path} className={`nav-link ${location.pathname === item.path ? 'active' : ''}`} onClick={() => navigate(item.path)}><item.icon size={17}/><span>{item.label}</span>{item.label === 'Tasks' && <em>12</em>}</button>)}</nav><div className="nav-caption tools-caption">PREFERENCES</div><nav className="side-nav"><button className={`nav-link ${location.pathname === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings')}><Settings size={17}/><span>Settings</span></button><button className={`nav-link ${location.pathname === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}><CircleHelp size={17}/><span>Help centre</span></button></nav><div className="sidebar-spacer"/><div className="sidebar-tip"><div className="tip-spark"><Sparkles size={16}/></div><strong>One task at a time.</strong><p>Keep the next step clear and finish it before moving on.</p><div className="tip-decoration">✳</div></div><button className="nav-link logout-link" onClick={logout}><LogOut size={17}/><span>Log out</span></button><div className="side-profile"><div className="user-avatar">{activeInitials}</div><div><strong>{activeUser}</strong><small>{activeUser === 'Pheel' ? 'Designer' : 'Workspace owner'}</small></div><MoreHorizontal size={18}/></div></aside>
+  return   <div className="workspace-layout"><aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}><a className="brand side-brand" href="/dashboard"><span className="brand-symbol">T</span><span>taskflow<span className="brand-period">.</span></span></a><div className="workspace-switch"><div className="workspace-logo">TF</div><div><strong>TaskFlow project</strong><small>Student workspace</small></div><ChevronDown size={15}/></div><div className="nav-caption">WORKSPACE</div><nav className="side-nav">{navItems.map(item => <button key={item.path} className={`nav-link ${location.pathname === item.path ? 'active' : ''}`} onClick={() => navigate(item.path)}><item.icon size={17}/><span>{item.label}</span>{item.label === 'Tasks' && <em>12</em>}</button>)}</nav><div className="nav-caption tools-caption">PREFERENCES</div><nav className="side-nav"><button className={`nav-link ${location.pathname === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings')}><Settings size={17}/><span>Settings</span></button><button className={`nav-link ${location.pathname === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}><CircleHelp size={17}/><span>Help centre</span></button></nav><div className="sidebar-spacer"/><div className="sidebar-tip"><div className="tip-spark"><Sparkles size={16}/></div><strong>One task at a time.</strong><p>Keep the next step clear and finish it before moving on.</p><div className="tip-decoration">✳</div></div><button className="nav-link logout-link" onClick={logout}><LogOut size={17}/><span>Log out</span></button><div className="side-profile"><div className="user-avatar">{activeInitials}</div><div><strong>{activeUser}</strong><small>{activeUser === 'Pheel' ? 'Designer' : 'Workspace owner'}</small></div><MoreHorizontal size={18}/></div></aside>
     <div className="workspace-main"><header className="topbar"><button className="mobile-menu icon-button" onClick={() => setSidebarOpen(!sidebarOpen)}><Menu size={19}/></button><div className="top-breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{pageTitle}</strong></div><div className="top-actions"><button className="top-search" onClick={() => setSearchOpen(true)}><Search size={15}/><span>Search anything...</span><kbd>⌘ K</kbd></button><button className="icon-button theme-quick" title="Toggle appearance" onClick={() => setTheme(theme === 'light' ? 'dim' : 'light')}>{theme === 'light' ? <Moon size={18}/> : <Sun size={18}/>}</button><div className="popover-wrap"><button className={`icon-button notification-button ${emailOpen ? 'is-open' : ''}`} title="Inbox" onClick={() => {setEmailOpen(!emailOpen);setNotificationOpen(false);setProfileOpen(false);}}><Mail size={18}/>{emailOpen && <i className="notification-dot"/>}</button>{emailOpen && <div className="popover email-popover"><div className="popover-heading"><strong>Inbox</strong><span className="inbox-count">2 messages</span></div><div className="notification-item unread"><span className="notification-icon"><Mail size={15}/></span><div><strong>Welcome to TaskFlow</strong><p>Your workspace is ready. Explore your dashboard and create your first task.</p><small>Today · TaskFlow team</small></div></div><div className="notification-item"><span className="notification-icon"><Sparkles size={15}/></span><div><strong>Your productivity note</strong><p>Remember: progress matters more than perfection.</p><small>Today · TaskFlow team</small></div></div></div>}</div><div className="popover-wrap"><button className={`icon-button notification-button ${notificationOpen ? 'is-open' : ''}`} title="Notifications" onClick={() => {setNotificationOpen(!notificationOpen);setEmailOpen(false);setProfileOpen(false);}}><Bell size={18}/>{unreadCount > 0 && <i className="notification-dot"/>}</button>{notificationOpen && <div className="popover notification-popover"><div className="popover-heading"><strong>Notifications</strong><button onClick={() => setNotifications(list => list.map(n => ({...n, unread:false})))}>Mark all read</button></div>{notifications.slice(0,5).map(n => <div className={`notification-item ${n.unread ? 'unread' : ''}`} key={n.id}><span className="notification-icon"><Bell size={15}/></span><div><strong>{n.title}</strong><p>{n.body}</p><small>{n.time}</small></div></div>)}{notifications.length === 0 && <p className="muted pad">You're all caught up.</p>}</div>}</div><div className="popover-wrap"><button className="profile-trigger" onClick={() => {setProfileOpen(!profileOpen);setNotificationOpen(false);setEmailOpen(false);}}><span className="user-avatar small-avatar">{activeInitials}</span><span className="profile-name">{activeUser}</span><ChevronDown size={14}/></button>{profileOpen && <div className="popover profile-popover"><div className="profile-pop-head"><span className="user-avatar">{activeInitials}</span><div><strong>{activeUser}</strong><small>{activeUser === "Pheel" ? "pheel@taskflow.demo" : "mtrimz@taskflow.demo"}</small></div></div><button onClick={() => navigate('/settings')}><UserRound size={15}/> Profile & settings</button><button onClick={logout}><LogOut size={15}/> Log out</button></div>}</div></div></header><div className="page-container">{children}</div></div>{sidebarOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}/> }</div>;
 }
 
