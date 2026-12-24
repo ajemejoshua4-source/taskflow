@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1,
+    "name": "Mtrimz",
+    "email": "mtrimz@taskflow.demo",
+    "password": "password123",
+    "role": "Workspace owner",
+    "initials": "MT"
+  },
+  {
+    "id": 2,
+    "name": "Pheel",
+    "email": "pheel@taskflow.demo",
+    "password": "password123",
+    "role": "Designer",
+    "initials": "PH"
+  }
+]
