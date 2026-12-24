@@ -1,5 +1,7 @@
-TASKFLOW — JSONPLACEHOLDER API IMPLEMENTATION REPORT
+ARCHIVED REPORT — JSONPLACEHOLDER IS NOT USED BY CURRENT TASKFLOW
 Date: 22 December 2026
+
+This report describes an older implementation and is kept as project history only. The current app uses Supabase Auth and the Supabase tasks table. Do not follow the old API examples below. For current setup, task storage, RLS and deployment steps, use README.md and supabase/schema.sql.
 
 1. PURPOSE OF THE REPORT
 This report explains how JSONPlaceholder is used in the TaskFlow React project, how the relevant code works, and what JSONPlaceholder can and cannot provide for this application.

@@ -9,7 +9,7 @@ TaskFlow is a student-friendly task manager built with React, Vite, and Supabase
 3. Run `npm install`.
 4. Copy `.env.example` to `.env.local`.
 5. Add your Supabase project URL and publishable key to `.env.local`.
-6. Run `npx vite --host 127.0.0.1`, then open the local address printed by Vite.
+6. Run `npm run dev`, then open the local address printed by Vite.
 
 ## Set up Supabase
 
@@ -17,7 +17,7 @@ TaskFlow is a student-friendly task manager built with React, Vite, and Supabase
 2. In the Supabase SQL Editor, run the SQL in `supabase/schema.sql`. It creates the tasks table, gives signed-in users access, and enables Row Level Security (RLS) policies so each user can only read and change their own tasks.
 3. Find the project URL and publishable key under **Project Settings → API**.
 4. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local`.
-5. In **Authentication → URL Configuration**, set the local app URL for development and add the production and preview site URLs to the allowed redirect URLs.
+5. In **Authentication → URL Configuration**, set the local app URL for development and add the production and preview site URLs to the allowed redirect URLs. Set your deployed URL as the Site URL so confirmation emails return to TaskFlow.
 
 The browser app only needs the public publishable key. Never put a Supabase `service_role` key in a `VITE_` variable or in this repository.
 
@@ -27,7 +27,9 @@ Use **Create an account** on the sign-in page to register with a name, email, an
 
 Signed-in users can add, view, edit, complete, pause, resume, and delete tasks. Each task is linked to its owner in the database. RLS checks that owner on every database operation; hiding another user's task in the interface is not the security boundary.
 
-If the task table is missing or the database returns an error, TaskFlow shows the error in the task page. Run the SQL setup above and check the Supabase project settings.
+If the task table is missing or the database returns an error, TaskFlow shows the error in the workspace. Run the SQL setup above and check the Supabase project settings.
+
+The Team page includes sample profiles for the original design only. They do not switch accounts or grant access to another user's data.
 
 ## Environment variables
 
@@ -48,6 +50,7 @@ For Vercel, add both variables in **Project Settings → Environment Variables**
 
 ## Useful commands
 
-- `npx vite --host 127.0.0.1` starts the local Vite development server.
+- `npm run dev` starts the local Vite development server.
 - `npm run build` makes a production build in `dist`.
 - `npm run preview` serves the production build locally.
+- `npm test` runs the focused date-formatting and CSV-export safety tests.

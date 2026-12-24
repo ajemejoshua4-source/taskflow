@@ -13,8 +13,9 @@ create index if not exists tasks_user_created_at_idx
   on public.tasks (user_id, created_at desc);
 
 alter table public.tasks enable row level security;
+alter table public.tasks force row level security;
 
-revoke all on public.tasks from anon, authenticated;
+revoke all on public.tasks from public, anon, authenticated;
 grant select, insert, update, delete on public.tasks to authenticated;
 
 drop policy if exists "Users can view their own tasks" on public.tasks;
@@ -23,9 +24,21 @@ create policy "Users can view their own tasks"
   to authenticated
   using ((select auth.uid()) = user_id);
 
+drop policy if exists "Task owner restriction for select" on public.tasks;
+create policy "Task owner restriction for select"
+  on public.tasks as restrictive for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
 drop policy if exists "Users can create their own tasks" on public.tasks;
 create policy "Users can create their own tasks"
   on public.tasks for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "Task owner restriction for insert" on public.tasks;
+create policy "Task owner restriction for insert"
+  on public.tasks as restrictive for insert
   to authenticated
   with check ((select auth.uid()) = user_id);
 
@@ -36,8 +49,21 @@ create policy "Users can update their own tasks"
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
 
+drop policy if exists "Task owner restriction for update" on public.tasks;
+create policy "Task owner restriction for update"
+  on public.tasks as restrictive for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
 drop policy if exists "Users can delete their own tasks" on public.tasks;
 create policy "Users can delete their own tasks"
   on public.tasks for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "Task owner restriction for delete" on public.tasks;
+create policy "Task owner restriction for delete"
+  on public.tasks as restrictive for delete
   to authenticated
   using ((select auth.uid()) = user_id);
