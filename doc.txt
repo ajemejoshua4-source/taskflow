@@ -1,0 +1,140 @@
+TASKFLOW PROJECT — API, LOGIN, AND CALENDAR IMPLEMENTATION REPORT
+Date: 21 December 2026
+
+1. PROJECT SUMMARY
+TaskFlow is a responsive React and Vite task-management application. The task list is integrated with JSONPlaceholder for demonstration CRUD requests, while the Express local API handles demo login. JSONPlaceholder GET, POST, PUT and DELETE requests are compatible with the browser code; JSONPlaceholder write operations are simulated and do not provide permanent server persistence. Project-only fields such as priority, dueDate and stopped are maintained in React state and included in requests where supported.
+
+NOTE ADDED 22 DECEMBER 2026:
+The task API is JSONPlaceholder (https://jsonplaceholder.typicode.com/todos), not /api/tasks. /api/tasks remains available for the local Express demo login and may be used for a future persistent task database. A refresh reloads JSONPlaceholder's original todos and may not preserve TaskFlow-only or JSONPlaceholder write changes.
+
+2. TECHNOLOGIES USED
+- React: builds reusable interface components and manages application state.
+- React Router: provides navigation between dashboard, tasks, calendar, analytics, team, settings and login pages.
+- Vite: runs the development server and creates the production build.
+- Express.js: provides the HTTP REST API server.
+- CORS: permits communication between the frontend and API during development.
+- Fetch API: sends HTTP requests from React to the Express server.
+- JSON storage: stores task and demo-user records in server/tasks.json and server/users.json.
+- concurrently: starts the React and API servers with one npm run dev command.
+
+3. APPLICATION START
+The project has a combined development command in package.json:
+
+npm run dev
+
+This command starts:
+- the Vite frontend on http://127.0.0.1:5173 or the next available port;
+- the Express API on http://127.0.0.1:3001.
+
+Vite proxies requests beginning with /api to the Express server.
+
+4. LOCAL API ENDPOINTS
+Base URL:
+http://127.0.0.1:3001/api
+
+GET /api/tasks
+Returns all tasks, or only tasks for an owner when ownerId is supplied:
+/api/tasks?ownerId=1
+
+POST /api/login
+Accepts email and password and returns the matching demo user. Password validation is performed by the server for this prototype.
+
+POST /api/tasks
+Creates a task with title, priority, due date, completed status, stopped status and owner ID.
+
+PUT /api/tasks/:id
+Updates an existing task, including title, due date, priority, completed and stopped values.
+
+DELETE /api/tasks/:id
+Deletes the task with the matching ID.
+
+5. CRUD IMPLEMENTATION
+Create:
+The Add Task form sends a POST request to /api/tasks. Express creates an ID and adds the task to server/tasks.json.
+
+Read:
+When the application loads, React sends a GET request to /api/tasks?ownerId=<user id>. The returned JSON array is stored in React state using setTasks.
+
+Update:
+The edit, complete and stop actions send PUT requests to /api/tasks/:id. Express replaces the matching task record and saves the updated JSON file. React updates its state with the response.
+
+Delete:
+The delete action sends a DELETE request to /api/tasks/:id. Express removes the matching record, and React removes the task from its displayed state.
+
+6. TASK DATA STRUCTURE
+Each task has the following fields:
+- id: unique task ID
+- ownerId: ID of the user who owns the task
+- userId: compatibility field for the original task model
+- title: task name
+- completed: whether the task is completed
+- stopped: whether the task is paused
+- priority: Low, Medium or High
+- dueDate: date assigned to the task
+
+7. DEMO LOGIN IMPLEMENTATION
+The login page collects email and password and sends them to POST /api/login.
+The API reads server/users.json and checks for an exact email/password match.
+On success, the returned user is stored in browser localStorage as taskflow-session.
+On logout, the session is removed and the user is redirected to /login.
+Workspace routes are protected: unauthenticated users cannot open dashboard, tasks, calendar, analytics, team, settings or help routes directly.
+
+Demo account:
+Email: mtrimz@taskflow.demo
+Password: password123
+
+Second demo account:
+Email: pheel@taskflow.demo
+Password: password123
+
+IMPORTANT SECURITY NOTE:
+This login is intended for a prototype or demonstration. The password is stored in plain text in users.json and no secure session cookie or token is used. A real deployment should use password hashing, secure server sessions or JWT, HTTPS and server-side route authorization.
+
+8. OWNER FILTERING
+Every task contains an ownerId. During task loading, React sends the signed-in user ID to the API. Express filters the JSON task array and returns only tasks belonging to that user. New tasks are created with the signed-in owner's ID.
+
+This separates Mtrimz and Pheel tasks for the prototype. Server-side authorization should be added before production use.
+
+9. CALENDAR IMPLEMENTATION
+The calendar uses a compact month grid and a selected-day agenda panel.
+
+Features:
+- Previous and next month controls
+- Today button
+- Selectable calendar days
+- Tasks shown on their due-date day
+- Selected-day task list
+- Empty-day planning area
+- Add task action with the selected date pre-filled
+- Clicking a planned task opens the existing edit dialog
+- Due-date editing updates the task through PUT /api/tasks/:id
+- Responsive layout changes to a simple mobile-friendly agenda
+
+The calendar was made smaller by reducing the day-cell height and placing the selected day's tasks in a side agenda. This gives users quick access to details without making the monthly grid dominate the page.
+
+10. UI IMPROVEMENTS
+The project now includes:
+- a public project landing page
+- protected workspace pages
+- demo login
+- dashboard and task summary cards
+- persistent task CRUD
+- compact editable calendar
+- task status and priority controls
+- analytics calculated from task state
+- team/profile switching
+- theme and text-size settings
+- help and notification interfaces
+- mobile sidebar and responsive layouts
+
+11. VERIFYING THE API
+The API can be tested directly with a browser or PowerShell:
+
+Invoke-RestMethod -Uri "http://127.0.0.1:3001/api/tasks"
+
+Example create request:
+
+Invoke-RestMethod -Uri "http://127.0.0.1:3001/api/tasks" -Method Post -ContentType "application/json" -Body '{"title":"Test task","priority":"Medium","dueDate":"2026-12-21","ownerId":1,"completed":false,"stopped":false}'
+
+12. RESULT
+The current implementation demonstrates full-task CRUD operations, authenticated demo access, task ownership and an editable calendar. The API stores changes permanently in JSON files used by the local Express server. A database and secure authentication should replace the JSON storage and demo credentials for a production system.

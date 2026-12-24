@@ -1,0 +1,274 @@
+TASKFLOW — JSONPLACEHOLDER API IMPLEMENTATION REPORT
+Date: 22 December 2026
+
+1. PURPOSE OF THE REPORT
+This report explains how JSONPlaceholder is used in the TaskFlow React project, how the relevant code works, and what JSONPlaceholder can and cannot provide for this application.
+
+2. JSONPLACEHOLDER IN THIS PROJECT
+TaskFlow uses this public REST endpoint for task operations:
+
+https://jsonplaceholder.typicode.com/todos
+
+The active task integration is in src/App.jsx. The constant at the top of that file is:
+
+const API_URL = 'https://jsonplaceholder.typicode.com/todos';
+
+The browser calls this endpoint directly through the JavaScript Fetch API. JSONPlaceholder does not require an API key for these demonstration requests.
+
+IMPORTANT:
+The login in this project is handled separately by the local Express API. The task requests in App.jsx use JSONPlaceholder. src/services/taskApi.js also exists, but it currently targets the local /api/tasks URL rather than JSONPlaceholder. Unless App.jsx imports and uses that module, taskApi.js is not the active JSONPlaceholder implementation.
+
+3. HOW JSONPLACEHOLDER FITS THE PROJECT
+JSONPlaceholder provides todo records with fields similar to:
+
+{
+  "userId": 1,
+  "id": 1,
+  "title": "A todo title",
+  "completed": false
+}
+
+TaskFlow needs additional fields for its interface:
+- priority: Low, Medium or High
+- dueDate: a YYYY-MM-DD planning date
+- stopped: whether the task is paused
+- project-specific display titles
+
+JSONPlaceholder does not create or guarantee these extra fields. TaskFlow therefore combines JSONPlaceholder records with UI/demo fields in React state.
+
+4. GET — LOADING TASKS
+On app load, App.jsx sends:
+
+fetch(`${API_URL}?_limit=12`)
+
+The React useEffect calls this request and stores the response in tasks state:
+
+const response = await fetch(`${API_URL}?_limit=12`);
+if (!response.ok) throw new Error('The task service returned an error.');
+const data = await response.json();
+setTasks(data.map((task, index) => ({
+  ...task,
+  title: projectTitles[index] || task.title,
+  priority: index % 5 === 0 ? 'High' : index % 3 === 0 ? 'Low' : 'Medium',
+  dueDate: new Date(Date.now() + (index - 2) * 86400000).toISOString().slice(0, 10),
+  stopped: false
+})));
+
+How it works:
+1. fetch requests 12 todos from JSONPlaceholder.
+2. response.ok checks whether the HTTP result was successful.
+3. response.json() converts the returned JSON body to a JavaScript array.
+4. map() creates a TaskFlow task for each returned todo.
+5. The spread ...task keeps JSONPlaceholder fields such as id, userId and completed.
+6. TaskFlow replaces or adds project fields needed by dashboard, calendar and analytics.
+7. setTasks saves the new array in React state.
+
+The projectTitles array in src/TaskTools.jsx provides familiar TaskFlow demonstration names for the loaded records.
+
+5. POST — ADDING A TASK
+The addTask function sends:
+
+fetch(API_URL, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+  body: JSON.stringify({
+    title,
+    priority,
+    dueDate,
+    completed: false,
+    stopped: false,
+    userId: session?.id || 1
+  })
+})
+
+How it works:
+- method: 'POST' tells JSONPlaceholder to create a resource.
+- The headers state that the request body is JSON.
+- JSON.stringify converts the JavaScript object to a JSON text body.
+- response.json() reads the simulated created record returned by JSONPlaceholder.
+- TaskFlow combines the response with the title, priority, dueDate and status fields, then prepends it to React state.
+
+Example response handling:
+
+const created = await response.json();
+setTasks(current => [{
+  ...created,
+  id: created.id || `local-${Date.now()}`,
+  title,
+  priority,
+  dueDate,
+  completed: false,
+  stopped: false
+}, ...current]);
+
+JSONPlaceholder commonly responds to this demo POST with an assigned id, often 201 in direct tests. This does not mean the record is stored permanently for later GET requests.
+
+6. PUT — UPDATING A TASK
+TaskFlow uses PUT for completion changes, editing and stopped/resumed changes.
+
+Example:
+
+fetch(`${API_URL}/${task.id}`, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+  body: JSON.stringify(updated)
+})
+
+The updated object is a copy of the task. For example, toggle completion does:
+
+const updated = {
+  ...task,
+  completed: !task.completed,
+  stopped: false
+};
+
+After a successful response, TaskFlow updates React state manually:
+
+setTasks(current => current.map(item =>
+  item.id === task.id ? updated : item
+));
+
+Using React state is important because JSONPlaceholder is a fake API and write requests are simulated. Waiting for a response and then rereading the server would not prove that the change was permanently stored.
+
+Edit task and stopped/resumed actions use the same PUT pattern:
+- editTask sends the changed title, priority and dueDate;
+- toggleComplete changes completed;
+- stopTask changes stopped and resets completed to false.
+
+7. DELETE — REMOVING A TASK
+Delete uses:
+
+fetch(`${API_URL}/${task.id}`, { method: 'DELETE' })
+
+After success:
+
+setTasks(current => current.filter(item => item.id !== task.id));
+
+How it works:
+- The task id is inserted into the endpoint URL.
+- DELETE asks JSONPlaceholder to delete that resource.
+- response.ok is checked.
+- React filters the deleted task from the tasks array.
+
+JSONPlaceholder may return HTTP 200 for a simulated delete, but it does not guarantee permanent deletion for later application reads.
+
+8. FETCH ERROR AND LOADING HANDLING
+The load effect sets loading while a request is in progress:
+
+setLoading(true);
+
+When loading finishes:
+
+setLoading(false);
+
+If fetch fails or the response is not successful, the app sets an API error and an empty task array:
+
+setApiError('Could not reach the TaskFlow API. Start the app with npm run dev.');
+
+This prevents the interface from continuing as though data loaded successfully.
+
+The load catch condition also reflects the project being dependent on network access to JSONPlaceholder. The local Express server is not required for JSONPlaceholder task GET requests, although npm run dev is still used for the React application and local login API.
+
+9. USE OF useEffect
+The initial task load is inside a useEffect:
+
+useEffect(() => {
+  // loadTasks request
+}, [session?.id]);
+
+useEffect runs after React renders. The active cleanup flag prevents a component that has already left the page from applying state updates:
+
+let active = true;
+// request
+if (active) setTasks(...);
+return () => { active = false; };
+
+The session id dependency means task loading can be run again when the local login session changes.
+
+10. REACT STATE FLOW
+The JSONPlaceholder integration follows this general flow:
+
+JSONPlaceholder response
+        |
+        v
+response.json()
+        |
+        v
+map() and add TaskFlow fields
+        |
+        v
+setTasks(data)
+        |
+        v
+Dashboard, Tasks, Calendar and Analytics render from tasks state
+
+For create/update/delete:
+
+User action
+   -> fetch request
+   -> response.ok check
+   -> JSON response or success status
+   -> update React state
+   -> screen rerenders
+
+Dashboard statistics and analytics are based on React task state, not direct JSONPlaceholder analytics endpoints.
+
+11. CALENDAR USE
+Tasks from JSONPlaceholder are enriched with dueDate values in the load mapping. The calendar filters tasks by due date:
+
+tasks.filter(task => task.dueDate === selected)
+
+The selected-day agenda can open a task edit dialog. Saving edits sends PUT to JSONPlaceholder and updates React state. Moving the task due date changes which calendar day displays it.
+
+12. JSONPLACEHOLDER LIMITATIONS FOR THIS PROJECT
+JSONPlaceholder is useful for learning HTTP request code, but it has constraints:
+
+- POST, PUT and PATCH do not permanently persist changes.
+- DELETE is simulated.
+- Refreshing will return JSONPlaceholder's original or simulated resource behavior, not all TaskFlow changes.
+- priority, dueDate and stopped are not native JSONPlaceholder fields.
+- JSONPlaceholder todos are not linked to TaskFlow's demo login by an authenticated owner model.
+- JSONPlaceholder will not enforce TaskFlow user ownership or secure authorization.
+
+Therefore, React state must update immediately for the prototype to feel interactive. Permanent TaskFlow storage requires a local or database-backed API with a tasks table or JSON file owned by a signed-in user.
+
+13. PROJECT LOGIN AND TASK API SEPARATION
+Local Express login uses /api/login and stores a demo session token. TaskFlow task requests in App.jsx do not use that local Express task API. In the current active code, task requests go directly to JSONPlaceholder.
+
+This separation is suitable for a student demonstration, but it should be documented clearly:
+- Login: local Express demo API
+- Tasks: JSONPlaceholder demonstration API
+- Permanent task storage: not provided by JSONPlaceholder
+
+14. ACTIVE VS UNUSED SERVICE MODULE
+src/services/taskApi.js currently contains local /api/tasks code. App.jsx contains the active direct JSONPlaceholder calls and does not appear to import this module in the task integration shown here.
+
+If src/services/taskApi.js is intended to be used, it should be updated to one consistent design:
+- JSONPlaceholder: export GET/POST/PUT/DELETE helper functions for external todos;
+- Local API: keep separate functions targeting /api/tasks;
+- one module should not silently mix both bases.
+
+15. REQUEST SMOKE TEST RESULTS
+Direct tests of JSONPlaceholder in this environment have demonstrated:
+- GET returns todo records;
+- POST returns a created-resource response, including an id in the normal demo response;
+- PUT returns an updated-resource response;
+- DELETE returns a successful HTTP response.
+
+These tests verify request and response compatibility. They do not verify permanent persistence of JSONPlaceholder write operations.
+
+16. RESULT FOR TASKFLOW
+Using JSONPlaceholder gives TaskFlow:
+- a real public REST endpoint;
+- working GET, POST, PUT and DELETE request examples;
+- immediate in-session CRUD behavior;
+- useful loading and error-handling practice;
+- realistic response and Fetch API handling.
+
+It does not provide:
+- permanent task persistence;
+- TaskFlow-owned data isolation;
+- native priority/due-date/stopped fields;
+- secure task authorization.
+
+For the current project, the JSONPlaceholder integration is appropriate for a demo or assignment. For a complete application, replace or supplement it with an authenticated persistent API and database.
