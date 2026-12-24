@@ -1,3 +1,4 @@
+import { supabase } from './lib/supabase.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -10,6 +11,16 @@ import {
 } from 'lucide-react';
 
 import TaskTools, { projectTitles } from './TaskTools.jsx';
+
+const mapTask = (row) => ({
+  id: row.id,
+  title: row.title,
+  completed: row.completed,
+  stopped: row.stopped,
+  priority: row.priority,
+  dueDate: row.due_date
+});
+
 const API_URL = 'https://jsonplaceholder.typicode.com/todos';
 const navItems = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
@@ -42,46 +53,89 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState(null);
-  const [session, setSession] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('taskflow-session'));
-      return saved?.token ? saved : null;
-    }
-    catch { return null; }
-  });
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [team] = useState(initialTeam);
   const [activeUser, setActiveUser] = useState(() => localStorage.getItem('taskflow-user') || 'Mtrimz');
   const location = useLocation();
   const navigate = useNavigate();
 
   useEffect(() => {
+    let mounted = true;
+
+    async function checkSession() {
+      const { data, error } = await supabase.auth.getSession();
+
+      if (mounted) {
+        if (!error && data.session) {
+          setSession(data.session.user);
+        } else {
+          setSession(null);
+        }
+
+        setAuthLoading(false);
+      }
+    }
+
+    checkSession();
+
+    const {
+      data: { subscription }
+    } = supabase.auth.onAuthStateChange((_event, authSession) => {
+      if (mounted) {
+        setSession(authSession?.user ?? null);
+        setAuthLoading(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
+
     async function loadTasks() {
+      if (authLoading) return;
+
+      if (!session) {
+        setTasks([]);
+        setLoading(false);
+        return;
+      }
+
       try {
         setLoading(true);
         setApiError('');
-        const response = await fetch(`${API_URL}?_limit=12`);
-        if (!response.ok) throw new Error('The task service returned an error.');
-        const data = await response.json();
-        if (active) setTasks(data.map((task, index) => ({
-          ...task,
-          title: projectTitles[index] || task.title,
-          priority: index % 5 === 0 ? 'High' : index % 3 === 0 ? 'Low' : 'Medium',
-          dueDate: new Date(Date.now() + (index - 2) * 86400000).toISOString().slice(0, 10),
-          stopped: false
-        })));
+
+        const { data, error } = await supabase
+          .from('tasks')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (error) throw error;
+
+        if (active) {
+          setTasks((data || []).map(mapTask));
+        }
       } catch (error) {
         if (active) {
           setTasks([]);
-          setApiError('Could not reach the TaskFlow API. Start the app with npm run dev.');
+          setApiError(error.message || 'Could not load your tasks.');
         }
       } finally {
         if (active) setLoading(false);
       }
     }
+
     loadTasks();
-    return () => { active = false; };
-  }, [session?.id]);
+
+    return () => {
+      active = false;
+    };
+  }, [session?.id, authLoading]);
 
   useEffect(() => { localStorage.setItem('taskflow-theme', theme); }, [theme]);
   useEffect(() => { localStorage.setItem('taskflow-font', fontScale); }, [fontScale]);
@@ -97,14 +151,24 @@ function App() {
     setNotifications(current => [{ id: Date.now(), title, body, time: 'Just now', unread: true }, ...current]);
   }
   async function addTask(title, priority = 'Medium', dueDate = new Date().toISOString().slice(0, 10)) {
-    const response = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: JSON.stringify({ title, priority, dueDate, completed: false, stopped: false, userId: session?.id || 1 })
-    });
-    if (!response.ok) throw new Error('Could not create this task.');
-    const created = await response.json();
-    setTasks(current => [{ ...created, id: created.id || `local-${Date.now()}`, title, priority, dueDate, completed: false, stopped: false }, ...current]);
+    if (!session) throw new Error('Please sign in before adding a task.');
+
+    const { data, error } = await supabase
+      .from('tasks')
+      .insert({
+        user_id: session.id,
+        title,
+        priority,
+        due_date: dueDate,
+        completed: false,
+        stopped: false
+      })
+      .select('*')
+      .single();
+
+    if (error) throw error;
+
+    setTasks(current => [mapTask(data), ...current]);
     addNotification('Task created', `“${title}” was added to your workspace.`);
     notify('Your task was added.');
   }
@@ -133,12 +197,23 @@ function App() {
   }
   async function updateTask(updated) {
     try {
-      const response = await fetch(`${API_URL}/${updated.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(updated)
-      });
-      if (!response.ok) throw new Error('Could not update this task.');
-      await response.json();
-      setTasks(current => current.map(task => task.id === updated.id ? updated : task));
+      const { data, error } = await supabase
+        .from('tasks')
+        .update({
+          title: updated.title,
+          priority: updated.priority,
+          due_date: updated.dueDate,
+          completed: updated.completed,
+          stopped: updated.stopped
+        })
+        .eq('id', updated.id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      const mappedTask = mapTask(data);
+      setTasks(current => current.map(task => task.id === updated.id ? mappedTask : task));
       setModal(null); notify('Task details updated.');
     } catch (error) { notify(error.message || 'Update failed.'); }
   }
@@ -165,10 +240,13 @@ function App() {
   const globalSearchResults = tasks.filter(task => task.title.toLowerCase().includes(search.toLowerCase())).slice(0, 5);
 
   function loginUser(user) {
-    localStorage.setItem('taskflow-session', JSON.stringify(user));
-    localStorage.setItem('taskflow-user', user.name);
+    const name =
+      user.user_metadata?.name ||
+      user.email?.split('@')[0] ||
+      'User';
+
     setSession(user);
-    setActiveUser(user.name);
+    setActiveUser(name);
     navigate('/dashboard');
   }
 
@@ -379,14 +457,14 @@ function LoginPage({ onLogin }) {
     setSaving(true);
     setError('');
     try {
-      const response = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not sign in.');
-      onLogin(data);
+
+      if (error) throw error;
+
+      onLogin(data.user);
     } catch (loginError) {
       setError(loginError.message);
     } finally {
