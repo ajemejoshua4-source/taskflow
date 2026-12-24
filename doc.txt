@@ -1,5 +1,7 @@
-TASKFLOW PROJECT — API, LOGIN, AND CALENDAR IMPLEMENTATION REPORT
+ARCHIVED TASKFLOW REPORT — RETIRED LOCAL API IMPLEMENTATION
 Date: 21 December 2026
+
+This report describes an older JSONPlaceholder and local Express version of TaskFlow. Its API routes, demo passwords, storage details and test commands are not used by the current app. For current setup, auth, database, RLS and Vercel instructions, use README.md.
 
 1. PROJECT SUMMARY
 TaskFlow is a responsive React and Vite task-management application. The task list is integrated with JSONPlaceholder for demonstration CRUD requests, while the Express local API handles demo login. JSONPlaceholder GET, POST, PUT and DELETE requests are compatible with the browser code; JSONPlaceholder write operations are simulated and do not provide permanent server persistence. Project-only fields such as priority, dueDate and stopped are maintained in React state and included in requests where supported.
@@ -81,11 +83,11 @@ Workspace routes are protected: unauthenticated users cannot open dashboard, tas
 
 Demo account:
 Email: mtrimz@taskflow.demo
-Password: password123
+Password: [retired demo credential removed]
 
 Second demo account:
 Email: pheel@taskflow.demo
-Password: password123
+Password: [retired demo credential removed]
 
 IMPORTANT SECURITY NOTE:
 This login is intended for a prototype or demonstration. The password is stored in plain text in users.json and no secure session cookie or token is used. A real deployment should use password hashing, secure server sessions or JWT, HTTPS and server-side route authorization.

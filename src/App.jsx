@@ -1,16 +1,17 @@
 import { supabase } from './lib/supabase.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, ArrowDownRight, ArrowRight, Bell, CalendarDays, Check, CheckCheck,
-  ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Clock3,
-  Command, LayoutDashboard, LogOut, Mail, Menu, Moon, MoreHorizontal,
-  Plus, Search, Settings, SlidersHorizontal, Sparkles, Sun, Users, X,
-  ChartNoAxesCombined, PanelLeftClose, Trash2, Pencil, Flag, CalendarCheck,
-  Inbox, UserRound, ExternalLink
+  Activity, ArrowRight, Bell, CalendarDays, Check, CheckCheck,
+  ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList,
+  LayoutDashboard, LogOut, Mail, Menu, Moon, MoreHorizontal,
+  Plus, Search, Settings, Sparkles, Sun, Users, X,
+  ChartNoAxesCombined, PanelLeftClose, Trash2, Pencil, Flag,
+  UserRound, ExternalLink
 } from 'lucide-react';
 
 import TaskTools from './TaskTools.jsx';
+import { formatLocalDate } from './lib/dates.js';
 
 const mapTask = (row) => ({
   id: row.id,
@@ -28,9 +29,14 @@ const navItems = [
   { label: 'Analytics', path: '/analytics', icon: ChartNoAxesCombined },
   { label: 'Team', path: '/team', icon: Users },
 ];
-const initialTeam = [
+const sampleTeam = [
   { name: 'Mtrimz', role: 'Workspace owner', initials: 'MT', color: 'purple', email: 'mtrimz@taskflow.demo' },
   { name: 'Pheel', role: 'Designer', initials: 'PH', color: 'peach', email: 'pheel@taskflow.demo' },
+];
+
+const initialNotifications = () => [
+  { id: 1, title: 'Welcome to TaskFlow', body: 'Your workspace is ready. Start by reviewing your tasks.', time: 'Just now', unread: true },
+  { id: 2, title: 'A little reminder', body: 'Small steps make meaningful progress.', time: 'Today', unread: true },
 ];
 
 function App() {
@@ -39,10 +45,7 @@ function App() {
   const [apiError, setApiError] = useState('');
   const [theme, setTheme] = useState(() => localStorage.getItem('taskflow-theme') || 'light');
   const [fontScale, setFontScale] = useState(() => localStorage.getItem('taskflow-font') || 'normal');
-  const [notifications, setNotifications] = useState([
-    { id: 1, title: 'Welcome to TaskFlow', body: 'Your workspace is ready. Start by reviewing your tasks.', time: 'Just now', unread: true },
-    { id: 2, title: 'A little reminder', body: 'Small steps make meaningful progress.', time: 'Today', unread: true },
-  ]);
+  const [notifications, setNotifications] = useState(initialNotifications);
   const [toast, setToast] = useState('');
   const [modal, setModal] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -51,56 +54,80 @@ function App() {
   const [emailOpen, setEmailOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [busyId, setBusyId] = useState(null);
+  const [busyIds, setBusyIds] = useState(() => new Set());
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [team] = useState(initialTeam);
   const [activeUser, setActiveUser] = useState('User');
   const [activeEmail, setActiveEmail] = useState('');
   const [authError, setAuthError] = useState('');
+  const sessionUserId = useRef(null);
+  const toastTimer = useRef(null);
   const location = useLocation();
   const navigate = useNavigate();
 
+  function applyAuthUser(user) {
+    const userId = user?.id ?? null;
+    if (sessionUserId.current !== userId) {
+      sessionUserId.current = userId;
+      setTasks([]);
+      setLoading(Boolean(user));
+      setApiError('');
+      setModal(null);
+      setBusyIds(new Set());
+      setNotifications(initialNotifications());
+      setToast('');
+      setSearch('');
+      setSearchOpen(false);
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    }
+    setSession(user);
+    setActiveUser(user?.user_metadata?.name || user?.email?.split('@')[0] || 'User');
+    setActiveEmail(user?.email || '');
+  }
+
   useEffect(() => {
     let mounted = true;
+    let authEventVersion = 0;
 
     async function checkSession() {
+      const requestVersion = authEventVersion;
       try {
         const { data, error } = await supabase.auth.getSession();
         if (error) throw error;
 
-        if (mounted) {
-          const user = data.session?.user ?? null;
-          setSession(user);
-          setActiveUser(user?.user_metadata?.name || user?.email?.split('@')[0] || 'User');
-          setActiveEmail(user?.email || '');
+        if (mounted && requestVersion === authEventVersion) {
+          applyAuthUser(data.session?.user ?? null);
           setAuthError('');
         }
       } catch (error) {
-        if (mounted) setAuthError(error.message || 'Could not check your sign-in session.');
+        if (mounted && requestVersion === authEventVersion) {
+          setAuthError(error.message || 'Could not check your sign-in session.');
+        }
       } finally {
-        if (mounted) setAuthLoading(false);
+        if (mounted && requestVersion === authEventVersion) setAuthLoading(false);
       }
     }
-
-    checkSession();
 
     const {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((_event, authSession) => {
       if (mounted) {
-        const user = authSession?.user ?? null;
-        setSession(user);
-        setActiveUser(user?.user_metadata?.name || user?.email?.split('@')[0] || 'User');
-        setActiveEmail(user?.email || '');
+        authEventVersion += 1;
+        applyAuthUser(authSession?.user ?? null);
+        setAuthError('');
         setAuthLoading(false);
       }
     });
+    checkSession();
 
     return () => {
       mounted = false;
       subscription.unsubscribe();
     };
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
   }, []);
 
   useEffect(() => {
@@ -122,12 +149,14 @@ function App() {
         const { data, error } = await supabase
           .from('tasks')
           .select('*')
+          .eq('user_id', session.id)
           .order('created_at', { ascending: false });
 
         if (error) throw error;
+        if (!data) throw new Error('The task service returned no task data.');
 
         if (active) {
-          setTasks((data || []).map(mapTask));
+          setTasks(data.map(mapTask));
         }
       } catch (error) {
         if (active) {
@@ -152,14 +181,23 @@ function App() {
 
   function notify(message) {
     setToast(message);
-    window.clearTimeout(notify.timer);
-    notify.timer = window.setTimeout(() => setToast(''), 2600);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2600);
+  }
+  function setTaskBusy(id, busy) {
+    setBusyIds(current => {
+      const next = new Set(current);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }
   function addNotification(title, body) {
     setNotifications(current => [{ id: Date.now(), title, body, time: 'Just now', unread: true }, ...current]);
   }
-  async function addTask(title, priority = 'Medium', dueDate = new Date().toISOString().slice(0, 10)) {
+  async function addTask(title, priority = 'Medium', dueDate = formatLocalDate(new Date())) {
     if (!session) throw new Error('Please sign in before adding a task.');
+    const userId = session.id;
 
     const { data, error } = await supabase
       .from('tasks')
@@ -175,41 +213,68 @@ function App() {
       .single();
 
     if (error) throw error;
+    if (sessionUserId.current !== userId) return;
 
     setTasks(current => [mapTask(data), ...current]);
     addNotification('Task created', `“${title}” was added to your workspace.`);
     notify('Your task was added.');
   }
   async function deleteTask(task) {
-    setBusyId(task.id);
+    if (!session) {
+      notify('Please sign in before deleting a task.');
+      return;
+    }
+    const userId = session.id;
+    setTaskBusy(task.id, true);
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('tasks')
         .delete()
-        .eq('id', task.id);
+        .eq('id', task.id)
+        .eq('user_id', userId)
+        .select('id')
+        .maybeSingle();
       if (error) throw error;
+      if (sessionUserId.current !== userId) return;
+      if (!data) throw new Error('This task was not found or is no longer available.');
       setTasks(current => current.filter(item => item.id !== task.id));
       addNotification('Task deleted', `“${task.title}” was removed from this view.`);
       notify('Task removed from this view.');
-    } catch (error) { notify(error.message || 'Delete failed.'); }
-    finally { setBusyId(null); }
+    } catch (error) {
+      if (sessionUserId.current === userId) notify(error.message || 'Delete failed.');
+    }
+    finally { setTaskBusy(task.id, false); }
   }
   async function toggleComplete(task) {
+    if (!session) {
+      notify('Please sign in before updating a task.');
+      return;
+    }
+    const userId = session.id;
+    setTaskBusy(task.id, true);
     const updated = { ...task, completed: !task.completed, stopped: false };
     try {
       const { data, error } = await supabase
         .from('tasks')
         .update({ completed: updated.completed, stopped: false })
         .eq('id', task.id)
+        .eq('user_id', userId)
         .select()
         .single();
       if (error) throw error;
+      if (sessionUserId.current !== userId) return;
       const mappedTask = mapTask(data);
       setTasks(current => current.map(item => item.id === task.id ? mappedTask : item));
       notify(task.completed ? 'Task moved back to running.' : 'Task marked as completed.');
-    } catch (error) { notify(error.message || 'Update failed.'); }
+    } catch (error) {
+      if (sessionUserId.current === userId) notify(error.message || 'Update failed.');
+    }
+    finally { setTaskBusy(task.id, false); }
   }
   async function updateTask(updated) {
+    if (!session) throw new Error('Please sign in before updating a task.');
+    const userId = session.id;
+    setTaskBusy(updated.id, true);
     try {
       const { data, error } = await supabase
         .from('tasks')
@@ -221,30 +286,46 @@ function App() {
           stopped: updated.stopped
         })
         .eq('id', updated.id)
+        .eq('user_id', userId)
         .select()
         .single();
 
       if (error) throw error;
+      if (sessionUserId.current !== userId) return;
 
       const mappedTask = mapTask(data);
       setTasks(current => current.map(task => task.id === updated.id ? mappedTask : task));
       setModal(null); notify('Task details updated.');
-    } catch (error) { notify(error.message || 'Update failed.'); }
+    } catch (error) {
+      if (sessionUserId.current === userId) throw error;
+    }
+    finally { setTaskBusy(updated.id, false); }
   }
   async function stopTask(task) {
+    if (!session) {
+      notify('Please sign in before updating a task.');
+      return;
+    }
+    const userId = session.id;
+    setTaskBusy(task.id, true);
     const updated = { ...task, stopped: !task.stopped, completed: false };
     try {
       const { data, error } = await supabase
         .from('tasks')
         .update({ stopped: updated.stopped, completed: false })
         .eq('id', task.id)
+        .eq('user_id', userId)
         .select()
         .single();
       if (error) throw error;
+      if (sessionUserId.current !== userId) return;
       const mappedTask = mapTask(data);
       setTasks(current => current.map(item => item.id === task.id ? mappedTask : item));
       notify(task.stopped ? 'Task resumed.' : 'Task moved to stopped.');
-    } catch (error) { notify(error.message || 'Update failed.'); }
+    } catch (error) {
+      if (sessionUserId.current === userId) notify(error.message || 'Update failed.');
+    }
+    finally { setTaskBusy(task.id, false); }
   }
   function logout() { setModal({ type: 'logout' }); }
   const stats = useMemo(() => ({
@@ -254,34 +335,28 @@ function App() {
     stopped: tasks.filter(t => t.stopped).length,
   }), [tasks]);
   const unreadCount = notifications.filter(n => n.unread).length;
-  const globalSearchResults = tasks.filter(task => task.title.toLowerCase().includes(search.toLowerCase())).slice(0, 5);
+  const globalSearchResults = tasks.filter(task => String(task.title ?? '').toLowerCase().includes(search.toLowerCase())).slice(0, 5);
 
   function loginUser(user) {
-    const name =
-      user.user_metadata?.name ||
-      user.email?.split('@')[0] ||
-      'User';
-
-    setSession(user);
-    setActiveUser(name);
-    setActiveEmail(user.email || '');
+    applyAuthUser(user);
     setAuthError('');
     navigate('/dashboard');
   }
 
   async function logoutUser() {
-    const { error } = await supabase.auth.signOut();
-    if (error) {
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      applyAuthUser(null);
+      setModal(null);
+      navigate('/login');
+    } catch (error) {
       notify(error.message || 'Could not sign out.');
-      return;
     }
-    setSession(null);
-    setActiveEmail('');
-    setModal(null);
-    navigate('/login');
   }
 
   function protectedPage(page) {
+    if (authLoading) return <AuthLoading />;
     return session ? page : <Navigate to="/login" replace />;
   }
 
@@ -289,25 +364,29 @@ function App() {
     <div className={`app-root theme-${theme} font-${fontScale}`}>
       <Routes>
         <Route path="/" element={<HomePage onEnter={() => navigate(session ? '/dashboard' : '/login')} theme={theme} setTheme={setTheme} />} />
-        <Route path="/login" element={session ? <Navigate to="/dashboard" replace /> : <LoginPage onLogin={loginUser} authError={authError} />} />
+        <Route path="/login" element={authLoading ? <AuthLoading /> : session ? <Navigate to="/dashboard" replace /> : <LoginPage onLogin={loginUser} authError={authError} />} />
         <Route path="/dashboard" element={protectedPage(<WorkspaceShell {...shellProps()}><DashboardPage {...pageProps()} activeUser={activeUser} /></WorkspaceShell>)} />
         <Route path="/tasks" element={protectedPage(<WorkspaceShell {...shellProps()}><TasksPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/calendar" element={protectedPage(<WorkspaceShell {...shellProps()}><CompactCalendarPage {...pageProps()} /></WorkspaceShell>)} />
         <Route path="/analytics" element={protectedPage(<WorkspaceShell {...shellProps()}><AnalyticsPage {...pageProps()} /></WorkspaceShell>)} />
-        <Route path="/team" element={protectedPage(<WorkspaceShell {...shellProps()}><TeamPage team={team} activeUser={activeUser} setActiveUser={setActiveUser} navigate={navigate} notify={notify} /></WorkspaceShell>)} />
+        <Route path="/team" element={protectedPage(<WorkspaceShell {...shellProps()}><TeamPage team={sampleTeam} activeEmail={activeEmail} navigate={navigate} /></WorkspaceShell>)} />
         <Route path="/settings" element={protectedPage(<WorkspaceShell {...shellProps()}><SettingsPage theme={theme} setTheme={setTheme} fontScale={fontScale} setFontScale={setFontScale} notify={notify} activeUser={activeUser} activeEmail={activeEmail} /></WorkspaceShell>)} />
         <Route path="/help" element={protectedPage(<WorkspaceShell {...shellProps()}><HelpPage /></WorkspaceShell>)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
       {searchOpen && <div className="overlay" onMouseDown={e => e.target === e.currentTarget && setSearchOpen(false)}><div className="command-modal"><div className="command-search"><Search size={18}/><input autoFocus placeholder="Search tasks..." value={search} onChange={e => setSearch(e.target.value)} /><kbd>ESC</kbd><button className="icon-button" onClick={() => {setSearchOpen(false);setSearch('');}}><X size={17}/></button></div><div className="command-label">TASK RESULTS</div>{globalSearchResults.map(task => <button className="command-result" key={task.id} onClick={() => {setSearchOpen(false);setSearch('');navigate('/tasks');}}><ClipboardList size={16}/><span>{task.title}</span><ArrowRight size={15}/></button>)}{globalSearchResults.length === 0 && <p className="muted center pad">No matching tasks found.</p>}</div></div>}
-      {modal && <Modal modal={modal} close={() => setModal(null)} onAdd={addTask} onUpdate={updateTask} onDelete={deleteTask} onLogout={logoutUser} />}
+      {modal && <Modal modal={modal} close={() => setModal(null)} onAdd={addTask} onUpdate={updateTask} onLogout={logoutUser} />}
       {toast && <div className="toast"><span className="toast-check"><Check size={14}/></span>{toast}</div>}
     </div>
   );
 
-  function shellProps() { return { location, navigate, tasks, loading, stats, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, logout, apiError, activeUser, activeEmail, setActiveUser }; }
-  function pageProps() { return { tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, updateTask, stopTask, busyId, setModal, notify, navigate }; }
+  function shellProps() { return { location, navigate, tasks, loading, stats, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, logout, apiError, activeUser, activeEmail }; }
+  function pageProps() { return { tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, updateTask, stopTask, busyIds, setModal, notify, navigate }; }
+}
+
+function AuthLoading() {
+  return <main className="login-page"><p role="status">Checking your sign-in…</p></main>;
 }
 
 function HomePage({ onEnter, theme, setTheme }) {
@@ -347,7 +426,7 @@ function HomePage({ onEnter, theme, setTheme }) {
   </div>;
 }
 
-function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, setSearchOpen, logout, activeUser, activeEmail }) {
+function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadCount, notifications, setNotifications, notificationOpen, setNotificationOpen, emailOpen, setEmailOpen, profileOpen, setProfileOpen, sidebarOpen, setSidebarOpen, setSearchOpen, logout, activeUser, activeEmail, apiError }) {
   const current = navItems.find(item => item.path === location.pathname);
   const pageTitle = current?.label || (location.pathname === '/settings' ? 'Settings' : 'Help centre');
   const activeInitials = activeUser.slice(0, 2).toUpperCase();
@@ -388,14 +467,14 @@ function WorkspaceShell({ children, location, navigate, theme, setTheme, unreadC
           </div>
         </div>
       </header>
-      <div className="page-container">{children}</div>
+      <div className="page-container">{apiError&&<div className="inline-error" role="alert">{apiError}</div>}{children}</div>
     </div>
     {sidebarOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}/>}
   </div>;
 }
 
 function PageHeading({ eyebrow, title, accent, description, action }) { return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title} <span>{accent}</span></h1><p className="page-description">{description}</p></div>{action}</div>; }
-function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, toggleComplete, stopTask, busyId, setModal, notify, navigate, activeUser }) {
+function DashboardPage({ tasks, loading, stats, toggleComplete, busyIds, setModal, notify, navigate, activeUser }) {
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [now, setNow] = useState(() => new Date());
@@ -405,9 +484,8 @@ function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, t
   }, []);
   const today = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const currentTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const visible = tasks.filter(t => (filter === 'All' || (filter === 'Completed' && t.completed) || (filter === 'Running' && !t.completed && !t.stopped)) && t.title.toLowerCase().includes(search.toLowerCase())).slice(0,4);
+  const visible = tasks.filter(t => (filter === 'All' || (filter === 'Completed' && t.completed) || (filter === 'Running' && !t.completed && !t.stopped)) && String(t.title ?? '').toLowerCase().includes(search.toLowerCase())).slice(0,4);
   const completion = stats.total ? Math.round(stats.completed / stats.total * 100) : 0;
-  const chartValues = [22, 48, 35, 57, 51, 72, 83];
   const activity = [
     { icon: Plus, tone: 'purple', text: tasks[0] ? `You added a new task: ${tasks[0].title}` : 'Your workspace is ready', time: 'Just now' },
     { icon: Check, tone: 'green', text: tasks.find(t=>t.completed) ? `You completed: ${tasks.find(t=>t.completed).title}` : 'Your progress will appear here', time: 'Today' },
@@ -431,8 +509,7 @@ function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, t
       <section className="surface-card reference-todo-card">
         <div className="card-heading"><h2>To-Do List</h2><button className="text-button" onClick={()=>navigate('/tasks')}>View All <ArrowRight size={14}/></button></div>
         <div className="reference-filter">{['All','Running','Completed'].map(item=><button className={filter===item?'selected':''} key={item} onClick={()=>setFilter(item)}>{item}</button>)}</div>
-        {apiError&&<div className="inline-error">{apiError}</div>}
-        {loading?<LoadingRows/>:visible.length===0?<EmptyState title="No tasks found" text="Add a task to get started."/>:<div className="reference-todo-list">{visible.map(task=><div className={`reference-todo-row ${task.completed?'is-complete':''}`} key={task.id}><button className={`task-checkbox ${task.completed?'checked':''}`} onClick={()=>toggleComplete(task)} aria-label="Toggle completion">{task.completed&&<Check size={13}/>}</button><button className="reference-todo-title" onClick={()=>setModal({type:'edit',task})}>{task.title}</button><span className={`priority-pill ${task.priority?.toLowerCase()||'medium'}`}>{task.priority||'Medium'}</span><button className="todo-more" title="More task actions" onClick={()=>setModal({type:'edit',task})}><MoreHorizontal size={17}/></button></div>)}</div>}
+        {loading?<LoadingRows/>:visible.length===0?<EmptyState title="No tasks found" text="Add a task to get started."/>:<div className="reference-todo-list">{visible.map(task=><div className={`reference-todo-row ${task.completed?'is-complete':''}`} key={task.id}><button className={`task-checkbox ${task.completed?'checked':''}`} onClick={()=>toggleComplete(task)} aria-label="Toggle completion" disabled={busyIds.has(task.id)}>{task.completed&&<Check size={13}/>}</button><button className="reference-todo-title" onClick={()=>setModal({type:'edit',task})} disabled={busyIds.has(task.id)}>{task.title}</button><span className={`priority-pill ${task.priority?.toLowerCase()||'medium'}`}>{task.priority||'Medium'}</span><button className="todo-more" title="More task actions" onClick={()=>setModal({type:'edit',task})} disabled={busyIds.has(task.id)}><MoreHorizontal size={17}/></button></div>)}</div>}
         <button className="add-inline" onClick={()=>setModal({type:'add'})}><Plus size={15}/> Add a new task</button>
       </section>
       <section className="surface-card reference-activity-card"><div className="card-heading"><h2>Recent Activity</h2><button className="text-button" onClick={()=>navigate('/tasks')}>View All <ArrowRight size={14}/></button></div><div className="reference-activity-list">{activity.map((item,i)=><div className="reference-activity" key={i}><span className={`activity-icon ${item.tone}`}><item.icon size={14}/></span><p>{item.text}</p><small>{item.time}</small></div>)}</div></section>
@@ -442,27 +519,22 @@ function DashboardPage({ tasks, loading, stats, apiError, addTask, deleteTask, t
 }
 
 function StatCard({label,value,note,icon:Icon,tone}) { return <article className="stat-card"><div className="stat-card-top"><span>{label}</span><span className={`stat-icon ${tone}`}><Icon size={17}/></span></div><strong className="stat-value">{value}</strong><small>{note}</small></article>; }
-function TaskRow({task,onToggle,onDelete,onEdit,onStop,busy}) { return <div className={`task-row ${task.completed?'is-complete':''} ${task.stopped?'is-stopped':''}`}><button className={`task-checkbox ${task.completed?'checked':''}`} onClick={()=>onToggle(task)} aria-label="Toggle completion">{task.completed&&<Check size={13}/>}</button><div className="task-row-copy"><strong>{task.title}</strong><small><span className={`priority-dot ${task.priority?.toLowerCase()||'medium'}`}/>{task.priority||'Medium'} priority <i>·</i> Due {task.dueDate||'Not set'}</small></div><span className={`status-badge ${task.completed?'done':task.stopped?'stopped':'running'}`}>{task.completed?'Completed':task.stopped?'Stopped':'Running'}</span><div className="task-row-actions"><button title="Edit task" onClick={onEdit}><Pencil size={14}/></button><button title={task.stopped?'Resume task':'Stop task'} onClick={()=>onStop(task)}><PanelLeftClose size={14}/></button><button title="Delete task" onClick={()=>onDelete(task)} disabled={busy}>{busy?<span className="tiny-spinner"/>:<Trash2 size={14}/>}</button></div></div>; }
+function TaskRow({task,onToggle,onDelete,onEdit,onStop,busy}) { return <div className={`task-row ${task.completed?'is-complete':''} ${task.stopped?'is-stopped':''}`}><button className={`task-checkbox ${task.completed?'checked':''}`} onClick={()=>onToggle(task)} aria-label="Toggle completion" disabled={busy}>{task.completed&&<Check size={13}/>}</button><div className="task-row-copy"><strong>{task.title}</strong><small><span className={`priority-dot ${task.priority?.toLowerCase()||'medium'}`}/>{task.priority||'Medium'} priority <i>·</i> Due {task.dueDate||'Not set'}</small></div><span className={`status-badge ${task.completed?'done':task.stopped?'stopped':'running'}`}>{task.completed?'Completed':task.stopped?'Stopped':'Running'}</span><div className="task-row-actions"><button title="Edit task" onClick={onEdit} disabled={busy}><Pencil size={14}/></button><button title={task.stopped?'Resume task':'Stop task'} onClick={()=>onStop(task)} disabled={busy}><PanelLeftClose size={14}/></button><button title="Delete task" onClick={()=>onDelete(task)} disabled={busy}>{busy?<span className="tiny-spinner"/>:<Trash2 size={14}/>}</button></div></div>; }
 function LoadingRows(){return <div className="loading-rows">{[1,2,3,4].map(n=><div key={n}><i/><span/><b/></div>)}</div>}
 function EmptyState({title,text}){return <div className="empty-state"><div className="empty-icon"><ClipboardList size={22}/></div><strong>{title}</strong><p>{text}</p></div>}
-function TasksPage({tasks,loading,apiError,addTask,deleteTask,toggleComplete,updateTask,stopTask,busyId,setModal}) { const [filter,setFilter]=useState('All');const [query,setQuery]=useState('');const filtered=tasks.filter(t=>(filter==='All'||(filter==='Running'&&!t.completed&&!t.stopped)||(filter==='Completed'&&t.completed)||(filter==='Stopped'&&t.stopped))&&t.title.toLowerCase().includes(query.toLowerCase()));return <><PageHeading eyebrow="YOUR WORKSPACE" title="All your" accent="tasks." description="Add the details, set a priority, and keep track of deadlines." action={<button className="button button-purple" onClick={()=>setModal({type:'add'})}><Plus size={16}/> New task</button>}/><TaskTools tasks={tasks}/><div className="surface-card page-card"><div className="list-page-toolbar"><div className="filter-pills">{['All','Running','Completed','Stopped'].map(x=><button key={x} className={filter===x?'selected':''} onClick={()=>setFilter(x)}>{x}<span>{x==='All'?tasks.length:x==='Running'?tasks.filter(t=>!t.completed&&!t.stopped).length:x==='Completed'?tasks.filter(t=>t.completed).length:tasks.filter(t=>t.stopped).length}</span></button>)}</div><label className="inline-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search your tasks"/></label></div>{apiError&&<div className="inline-error">{apiError}</div>}{loading?<LoadingRows/>:filtered.length===0?<EmptyState title="No tasks match" text="Try changing your filters or add a new task."/>:<div className="task-list full-task-list">{filtered.map(task=><TaskRow key={task.id} task={task} onToggle={toggleComplete} onDelete={deleteTask} onEdit={()=>setModal({type:'edit',task})} onStop={stopTask} busy={busyId===task.id}/>)}</div>}</div></>; }
-function CalendarPage({tasks,loading,setModal}) { const [month,setMonth] = useState(new Date());const year=month.getFullYear(),m=month.getMonth();const first=new Date(year,m,1).getDay();const days=new Date(year,m+1,0).getDate();const cells=[...Array(first).fill(null),...Array.from({length:days},(_,i)=>i+1)];const tasksForDay=day=>tasks.filter(t=>t.dueDate===`${year}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`);return <><PageHeading eyebrow="PLAN AHEAD" title="Your" accent="calendar." description="Check upcoming dates and plan the work around them." action={<button className="button button-purple" onClick={()=>setModal({type:'add'})}><Plus size={16}/> Add task</button>}/><section className="surface-card calendar-card"><div className="calendar-head"><div><p className="eyebrow">YOUR SCHEDULE</p><h2>{month.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</h2></div><div className="calendar-controls"><button className="icon-button" onClick={()=>setMonth(new Date(year,m-1,1))}><ChevronLeft size={18}/></button><button className="today-button" onClick={()=>setMonth(new Date())}>Today</button><button className="icon-button" onClick={()=>setMonth(new Date(year,m+1,1))}><ChevronRight size={18}/></button></div></div><div className="calendar-grid">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div className="calendar-weekday" key={d}>{d}</div>)}{cells.map((day,i)=><div className={`calendar-day ${!day?'blank':''} ${day===new Date().getDate()&&m===new Date().getMonth()&&year===new Date().getFullYear()?'is-today':''}`} key={i}>{day&&<><span className="day-number">{day}</span>{tasksForDay(day).slice(0,2).map(t=><div key={t.id} className={`calendar-event ${t.completed?'event-done':''}`} title={t.title}>{t.title}</div>)}{tasksForDay(day).length>2&&<small className="more-events">+{tasksForDay(day).length-2} more</small>}</>}</div>)}</div>{loading&&<p className="muted small">Loading your tasks…</p>}<div className="calendar-legend"><span><i className="legend-dot purple-dot"/>Task due</span><span><i className="legend-dot green-dot"/>Completed</span></div></section></>; }
-function AnalyticsPage({tasks,loading,stats}) { const completion=stats.total?Math.round(stats.completed/stats.total*100):0;const bars=[{label:'Completed',value:stats.completed,color:'purple'},{label:'Running',value:stats.running,color:'blue'},{label:'Stopped',value:stats.stopped,color:'amber'}];const max=Math.max(1,...bars.map(b=>b.value));const priorities=['High','Medium','Low'].map(p=>({label:p,value:tasks.filter(t=>t.priority===p).length}));return <><PageHeading eyebrow="SEE YOUR MOMENTUM" title="Project" accent="analytics." description="A summary of the tasks currently in the project." action={<span className="data-source"><span className="online-dot"/> Live from task data</span>}/><div className="analytics-top"><StatCard label="Total tasks" value={loading?'—':stats.total} note="Loaded from TaskFlow API" icon={ClipboardList} tone="purple"/><StatCard label="Completion rate" value={loading?'—':`${completion}%`} note="Calculated from completed tasks" icon={CheckCheck} tone="green"/><StatCard label="Active work" value={loading?'—':stats.running} note="Tasks still in progress" icon={Activity} tone="blue"/></div><div className="analytics-grid"><section className="surface-card chart-card"><div className="card-heading"><div><p className="eyebrow">WORKSPACE BREAKDOWN</p><h2>Task status</h2></div><span className="round-icon purple"><ChartNoAxesCombined size={17}/></span></div><div className="bar-chart">{bars.map(bar=><div className="bar-column" key={bar.label}><strong>{bar.value}</strong><div className="bar-track"><div className={`bar-fill ${bar.color}`} style={{height:`${bar.value/max*100}%`}}/></div><span>{bar.label}</span></div>)}</div><p className="chart-footnote">Counts update automatically when you add, complete, stop or delete tasks.</p></section><section className="surface-card chart-card"><div className="card-heading"><div><p className="eyebrow">PRIORITY MIX</p><h2>Where to focus</h2></div><Flag size={18} className="muted-icon"/></div><div className="priority-breakdown">{priorities.map((p,i)=><div className="priority-line" key={p.label}><div><span className={`priority-dot ${p.label.toLowerCase()}`}/><strong>{p.label} priority</strong><b>{p.value}</b></div><div className="priority-track"><span className={`priority-fill p${i}`} style={{width:`${stats.total?p.value/stats.total*100:0}%`}}/></div></div>)}</div><div className="insight-note"><Sparkles size={16}/><span>{stats.running>0?`You have ${stats.running} running tasks. Pick one and give it your focus.`:'Your task list is clear. Add a new goal when you are ready.'}</span></div></section></div></>; }
-function TeamPage({team, activeUser, setActiveUser, navigate, notify}) {
-  function switchUser(person) {
-    setActiveUser(person.name);
-    notify(`${person.name} is now the active profile.`);
-  }
+function TasksPage({tasks,loading,deleteTask,toggleComplete,stopTask,busyIds,setModal}) { const [filter,setFilter]=useState('All');const [query,setQuery]=useState('');const filtered=tasks.filter(t=>(filter==='All'||(filter==='Running'&&!t.completed&&!t.stopped)||(filter==='Completed'&&t.completed)||(filter==='Stopped'&&t.stopped))&&String(t.title??'').toLowerCase().includes(query.toLowerCase()));return <><PageHeading eyebrow="YOUR WORKSPACE" title="All your" accent="tasks." description="Add the details, set a priority, and keep track of deadlines." action={<button className="button button-purple" onClick={()=>setModal({type:'add'})}><Plus size={16}/> New task</button>}/><TaskTools tasks={tasks}/><div className="surface-card page-card"><div className="list-page-toolbar"><div className="filter-pills">{['All','Running','Completed','Stopped'].map(x=><button key={x} className={filter===x?'selected':''} onClick={()=>setFilter(x)}>{x}<span>{x==='All'?tasks.length:x==='Running'?tasks.filter(t=>!t.completed&&!t.stopped).length:x==='Completed'?tasks.filter(t=>t.completed).length:tasks.filter(t=>t.stopped).length}</span></button>)}</div><label className="inline-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search your tasks"/></label></div>{loading?<LoadingRows/>:filtered.length===0?<EmptyState title="No tasks match" text="Try changing your filters or add a new task."/>:<div className="task-list full-task-list">{filtered.map(task=><TaskRow key={task.id} task={task} onToggle={toggleComplete} onDelete={deleteTask} onEdit={()=>setModal({type:'edit',task})} onStop={stopTask} busy={busyIds.has(task.id)}/>)}</div>}</div></>; }
+function AnalyticsPage({tasks,loading,stats}) { const completion=stats.total?Math.round(stats.completed/stats.total*100):0;const bars=[{label:'Completed',value:stats.completed,color:'purple'},{label:'Running',value:stats.running,color:'blue'},{label:'Stopped',value:stats.stopped,color:'amber'}];const max=Math.max(1,...bars.map(b=>b.value));const priorities=['High','Medium','Low'].map(p=>({label:p,value:tasks.filter(t=>t.priority===p).length}));return <><PageHeading eyebrow="SEE YOUR MOMENTUM" title="Project" accent="analytics." description="A summary of the tasks currently in the project." action={<span className="data-source"><span className="online-dot"/> Live from task data</span>}/><div className="analytics-top"><StatCard label="Total tasks" value={loading?'—':stats.total} note="Loaded from Supabase" icon={ClipboardList} tone="purple"/><StatCard label="Completion rate" value={loading?'—':`${completion}%`} note="Calculated from your task data" icon={CheckCheck} tone="green"/><StatCard label="Active work" value={loading?'—':stats.running} note="Tasks still in progress" icon={Activity} tone="blue"/></div><div className="analytics-grid"><section className="surface-card chart-card"><div className="card-heading"><div><p className="eyebrow">WORKSPACE BREAKDOWN</p><h2>Task status</h2></div><span className="round-icon purple"><ChartNoAxesCombined size={17}/></span></div><div className="bar-chart">{bars.map(bar=><div className="bar-column" key={bar.label}><strong>{bar.value}</strong><div className="bar-track"><div className={`bar-fill ${bar.color}`} style={{height:`${bar.value/max*100}%`}}/></div><span>{bar.label}</span></div>)}</div><p className="chart-footnote">Counts update automatically when you add, complete, stop or delete tasks.</p></section><section className="surface-card chart-card"><div className="card-heading"><div><p className="eyebrow">PRIORITY MIX</p><h2>Where to focus</h2></div><Flag size={18} className="muted-icon"/></div><div className="priority-breakdown">{priorities.map((p,i)=><div className="priority-line" key={p.label}><div><span className={`priority-dot ${p.label.toLowerCase()}`}/><strong>{p.label} priority</strong><b>{p.value}</b></div><div className="priority-track"><span className={`priority-fill p${i}`} style={{width:`${stats.total?p.value/stats.total*100:0}%`}}/></div></div>)}</div><div className="insight-note"><Sparkles size={16}/><span>{stats.running>0?`You have ${stats.running} running tasks. Pick one and give it your focus.`:'Your task list is clear. Add a new goal when you are ready.'}</span></div></section></div></>; }
+function TeamPage({team, activeEmail, navigate}) {
   return <>
-    <PageHeading eyebrow="PROJECT TEAM" title="Your" accent="team." description="Choose an active project profile or update profile details." action={<button className="button button-purple" onClick={()=>navigate('/settings')}><UserRound size={16}/> Edit profiles</button>} />
+    <PageHeading eyebrow="PROJECT TEAM" title="Your" accent="team." description="These example profiles do not switch your signed-in Supabase account." action={<button className="button button-purple" onClick={()=>navigate('/settings')}><UserRound size={16}/> Settings</button>} />
     <div className="team-grid">{team.map(person => <article className="surface-card member-card" key={person.email}>
       <div className={`member-avatar ${person.color}`}>{person.initials}</div>
       <h3>{person.name}</h3><p>{person.role}</p>
       <div className="member-email"><Mail size={14}/>{person.email}</div>
-      <span className="member-status"><i className="online-dot"/> {activeUser === person.name ? 'Active profile' : 'Project member'}</span>
-      <button className="button button-quiet team-switch" onClick={()=>switchUser(person)} disabled={activeUser === person.name}>{activeUser === person.name ? 'Signed in' : 'Use this profile'}</button>
+      <span className="member-status"><i className="online-dot"/> {activeEmail && activeEmail.toLowerCase() === person.email.toLowerCase() ? 'Signed-in account' : 'Example profile'}</span>
+      <button className="button button-quiet team-switch" type="button" disabled>Example only</button>
     </article>)}</div>
-    <div className="team-note"><Users size={18}/><div><strong>Change or edit a user</strong><p>Use “Use this profile” to switch the active account. Profile details can be updated in Settings.</p></div></div>
+    <div className="team-note"><Users size={18}/><div><strong>Use your own account</strong><p>To use TaskFlow as another person, sign out and register or sign in with that person’s own account. These sample profiles do not provide account access.</p></div></div>
   </>;
 }
 
@@ -499,14 +571,15 @@ function HelpPage() {
   </>;
 }
 
-function Modal({modal,close,onAdd,onUpdate,onDelete,onLogout}) {
+function Modal({modal,close,onAdd,onUpdate,onLogout}) {
   const [title,setTitle] = useState(modal.task?.title||'');
   const [priority,setPriority] = useState(modal.task?.priority||'Medium');
-  const [dueDate,setDueDate] = useState(modal.dueDate||modal.task?.dueDate||new Date().toISOString().slice(0,10));
+  const [dueDate,setDueDate] = useState(modal.dueDate||modal.task?.dueDate||formatLocalDate(new Date()));
   const [saving,setSaving] = useState(false);
+  const [error,setError] = useState('');
   if(modal.type==='logout') return <div className="overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><div className="dialog small-dialog"><button className="dialog-close" onClick={close}><X size={17}/></button><div className="dialog-icon warning"><LogOut size={20}/></div><h2>Leave the workspace?</h2><p>You will return to the TaskFlow opening page.</p><div className="dialog-actions"><button className="button button-quiet" onClick={close}>Stay here</button><button className="button button-dark" onClick={onLogout}>Log out <ArrowRight size={15}/></button></div></div></div>;
-  async function submit(e){e.preventDefault();if(!title.trim())return;setSaving(true);try{if(modal.type==='edit')onUpdate({...modal.task,title:title.trim(),priority,dueDate});else{await onAdd(title.trim(),priority,dueDate);close();}}catch(error){alert(error.message||'Something went wrong.');}finally{setSaving(false);}}
-  return <div className="overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><form className="dialog" onSubmit={submit}><button type="button" className="dialog-close" onClick={close}><X size={17}/></button><div className="dialog-icon"><Plus size={20}/></div><p className="eyebrow">TASK DETAILS</p><h2>{modal.type==='edit'?'Edit task':'Add task'}</h2><p className="dialog-subtitle">Enter the task name and choose a priority and due date.</p><label className="form-label">Task name<input autoFocus value={title} onChange={e=>setTitle(e.target.value)} placeholder="Example: Review project wireframes" maxLength={120}/></label><div className="form-two"><label className="form-label">Priority<select value={priority} onChange={e=>setPriority(e.target.value)}><option>Low</option><option>Medium</option><option>High</option></select></label><label className="form-label">Due date<input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)}/></label></div><div className="dialog-actions"><button type="button" className="button button-quiet" onClick={close}>Cancel</button><button className="button button-purple" disabled={!title.trim()||saving}>{saving?'Saving…':modal.type==='edit'?'Save changes':'Add task'} <ArrowRight size={15}/></button></div></form></div>;
+  async function submit(e){e.preventDefault();if(!title.trim()||!dueDate)return;setSaving(true);setError('');try{if(modal.type==='edit')await onUpdate({...modal.task,title:title.trim(),priority,dueDate});else{await onAdd(title.trim(),priority,dueDate);close();}}catch(error){setError(error.message||'Could not save this task.');}finally{setSaving(false);}}
+  return <div className="overlay" onMouseDown={e=>e.target===e.currentTarget&&close()}><form className="dialog" onSubmit={submit}><button type="button" className="dialog-close" onClick={close}><X size={17}/></button><div className="dialog-icon"><Plus size={20}/></div><p className="eyebrow">TASK DETAILS</p><h2>{modal.type==='edit'?'Edit task':'Add task'}</h2><p className="dialog-subtitle">Enter the task name and choose a priority and due date.</p>{error&&<div className="inline-error" role="alert">{error}</div>}<label className="form-label">Task name<input autoFocus value={title} onChange={e=>setTitle(e.target.value)} placeholder="Example: Review project wireframes" maxLength={120} required /></label><div className="form-two"><label className="form-label">Priority<select value={priority} onChange={e=>setPriority(e.target.value)}><option>Low</option><option>Medium</option><option>High</option></select></label><label className="form-label">Due date<input type="date" value={dueDate} onChange={e=>setDueDate(e.target.value)} required /></label></div><div className="dialog-actions"><button type="button" className="button button-quiet" onClick={close}>Cancel</button><button className="button button-purple" disabled={!title.trim()||!dueDate||saving}>{saving?'Saving…':modal.type==='edit'?'Save changes':'Add task'} <ArrowRight size={15}/></button></div></form></div>;
 }
 
 function LoginPage({ onLogin, authError }) {
@@ -579,8 +652,9 @@ function LoginPage({ onLogin, authError }) {
 
 function CompactCalendarPage({tasks,loading,setModal}) {
   const today = new Date();
+  const todayKey = formatLocalDate(today);
   const [month,setMonth] = useState(new Date(today.getFullYear(),today.getMonth(),1));
-  const [selected,setSelected] = useState(today.toISOString().slice(0,10));
+  const [selected,setSelected] = useState(todayKey);
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const first = new Date(year,monthIndex,1).getDay();
@@ -607,7 +681,7 @@ function CompactCalendarPage({tasks,loading,setModal}) {
           <div><p className="eyebrow">YOUR SCHEDULE</p><h2>{month.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</h2></div>
           <div className="calendar-controls">
             <button className="icon-button" onClick={()=>setMonth(new Date(year,monthIndex-1,1))} aria-label="Previous month"><ChevronLeft size={18}/></button>
-            <button className="today-button" onClick={()=>{setMonth(new Date());setSelected(today.toISOString().slice(0,10));}}>Today</button>
+            <button className="today-button" onClick={()=>{setMonth(new Date());setSelected(todayKey);}}>Today</button>
             <button className="icon-button" onClick={()=>setMonth(new Date(year,monthIndex+1,1))} aria-label="Next month"><ChevronRight size={18}/></button>
           </div>
         </div>
