@@ -1,4 +1,4 @@
-# TaskFlow v3.0 — Glassmorphism productivity workspace
+# TaskFlow — Glassmorphism productivity workspace
 
 TaskFlow is a responsive React + Vite task manager. This update redesigns the public landing page and workspace dashboard to follow the supplied lavender/purple glassmorphism reference while keeping the existing pages and task interactions.
 
@@ -6,7 +6,7 @@ TaskFlow is a responsive React + Vite task manager. This update redesigns the pu
 
 1. Install Node.js LTS.
 2. Extract this folder and open it in Cursor or VS Code.
-3. Open a terminal in the `taskflow-starter` folder.
+3. Open a terminal in the `taskflow` folder.
 4. Run `npm install`.
 5. Run `npm run dev`.
 6. Open the local URL printed by Vite (usually `http://localhost:5173`).
